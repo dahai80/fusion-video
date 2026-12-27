@@ -61,13 +61,19 @@ class {section.id.title().replace('_', '')}Scene(TeachingScene):
 ```
 
 7. MANDATORY CONSTRAINTS:
-- Colors: Use a coherent modern palette on the dark background: violet (#a78bfa), emerald (#34d399), sky blue (#38bdf8), amber (#fbbf24) as accents; soft white (#e2e8f0) for body text. Keep every section consistent.
-- Visual richness (REQUIRED): every section must use at least 6 distinct entrance/highlight animations (Write, FadeIn with shift, GrowFromEdge, Create, Transform, Circumscribe, Indicate, Flash, Succession/LaggedStart for groups), plus at least one connecting or emphasis element (arrows with AnimatedDrawOn, braces, surrounding RoundedRectangle panels with subtle fill opacity, number lines, progress bars).
+- Colors: the scene background is light sky-blue (#e0f2fe). Use dark slate (#0f172a / #334155) for text and strokes, with a coherent accent palette: violet (#7c3aed), emerald (#059669), sky blue (#0284c7), amber (#d97706). Keep every section consistent. Panel fills use white (#ffffff) or very light tints at 0.6-0.9 fill_opacity so they read as cards on the sky background.
+- Visual richness (REQUIRED): every section must use at least 6 distinct entrance/highlight animations (Write, FadeIn with shift, GrowFromEdge, Create, Transform, Circumscribe, Indicate, Flash, Succession/LaggedStart for groups), plus at least one connecting or emphasis element (arrows with Create/AnimatedDrawOn, braces, surrounding RoundedRectangle panels, number lines, progress bars).
+- Depth and dimension (REQUIRED, pseudo-3D on a 2D scene): give the composition layered depth:
+  * stack layers as isometric-style offset cards (each layer shifted right+down from the one above) so a multi-tier architecture reads as a 3D stack;
+  * fake drop shadows: place a dark-slate copy of a panel offset by (0.06, -0.06) behind it with fill_opacity 0.25 before the panel itself;
+  * parallax: background elements move shorter distances than foreground ones (background .animate.scale(0.95) while foreground .animate.scale(1.1));
+  * use .animate.rotate(angle, axis=[0,1,0]) card flips and GrowFromPoint with perspective-like scaling when introducing architecture layers;
+  * zoom emphasis: briefly scale the active component 1.15x while dimming the rest to 0.4 opacity.
 - Data visualization: when the content mentions numbers, comparisons, or speed/memory metrics, render them as animated bar charts or NumberLine/ValueTracker-driven counters instead of bare text.
-- Motion: prefer continuous or sequenced motion (obj.animate.shift/scale, Rotate, Wiggle) so the right-side grid never sits static for more than ~3 seconds.
+- Motion: prefer continuous or sequenced motion so the right-side grid never sits static for more than ~3 seconds.
 - Consistency: The lecture lines and title's size and position must remain unchanged (color emphasis allowed).
 - Assets: If provided, MUST use the elements in the Animation Description formatted as [Asset: XXX/XXX.png] (abstract path).
-- Simplicity: Avoid 3D functions (ThreeDScene/axes3d) and external dependencies except for filenames in Animation Description; complex 2D compositions are fine.
+- Simplicity: Avoid ThreeDScene/ThreeDAxes (pseudo-3D via the techniques above only) and external dependencies except for filenames in Animation Description; complex 2D compositions are fine.
 """
 
 
