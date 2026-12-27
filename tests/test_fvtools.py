@@ -7,7 +7,7 @@ import pytest
 SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
 
-from fvtools import sfx, review, foley  # noqa: E402
+from fvtools import sfx, review, foley, deep  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -55,3 +55,14 @@ def test_foley_track_matches_duration(tiny_video, tmp_path):
         ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
          "-of", "csv=p=0", str(wav)], capture_output=True, text=True).stdout)
     assert dur == pytest.approx(3.0, abs=0.2)
+
+
+def test_deep_review_verdict(tiny_video, tmp_path):
+    rep = deep.deep_review(tiny_video, expected_bg="#101010")
+    assert rep["verdict"] in ("PASS", "FAIL")
+    assert "color" in rep and "joins" in rep
+
+
+def test_deep_join_findings_shape(tiny_video, tmp_path):
+    rep = deep.check_join(tiny_video, 1.5, tmp_path)
+    assert "findings" in rep and "t" in rep
