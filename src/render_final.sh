@@ -17,8 +17,8 @@ mkdir -p final_hd
 
 for code in section_*.py; do
   section="${code%.py}"
-  scene="${section^}Scene"   # section_1 -> Section_1Scene
-  scene="${scene//_/}"
+  i="${section#section_}"
+  scene="Section${i}Scene"   # section_1 -> Section1Scene
   echo "[render-final] $code -> $scene (1080p60)"
   "$PY" -m manim -qh "$code" "$scene" --media_dir media_hd 2>&1 | tail -1
 done
