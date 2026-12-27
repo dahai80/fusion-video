@@ -22,6 +22,10 @@ MAX_REGENERATE_TRIES=10
 MAX_FEEDBACK_GEN_CODE_TRIES=3
 MAX_MLLM_FIX_BUGS_TRIES=3
 
+# Video style: explainer (default) or promo (Cinetic Studio treatment).
+# See prompts/stage3.py for what each style changes.
+export C2V_STYLE="${C2V_STYLE:-explainer}"
+
 # NOTE: --use_assets still needs IconFinder (off). Critic runs on GLM vision now.
 exec "$PY" agent.py \
   --API "$API" \

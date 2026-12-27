@@ -24,6 +24,25 @@ GLM_API_KEY=<key> sh run_glm_fusion.sh --knowledge_point "Your topic here"
 
 Output: `src/CASES/<prefix>_<model>/<topic>/…mp4` (sections + merged full video).
 
+### Video styles
+
+Two director treatments are built in (select via `C2V_STYLE`, rules in `prompts/stage3.py`):
+
+- `explainer` (default) — premium tech-explainer energy (3Blue1Brown / Apple keynote): rich labeled diagrams, pseudo-3D layered cards, animated charts.
+- `promo` — short brand-film energy distilled from [Cinetic Studio](https://github.com/Leonxlnx/cinetic) craft rules: kinetic typography, graphic wipe/occlusion transitions, max 2 focal elements, first-2-seconds hook, clean still ending.
+
+Both share the same director rules (readable windows, cut-the-repeat, one visual rule per section, end-on-a-still).
+
+```bash
+C2V_STYLE=promo GLM_API_KEY=<key> sh run_glm_fusion.sh --knowledge_point "Your topic here"
+```
+
+### 1080p re-render without LLM calls
+
+```bash
+sh render_final.sh <topic-dir-name-under-CASES/FUSION_GLM>
+```
+
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
