@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/usr/bin/env bash
 # Re-render existing section codes at 1080p60 (no LLM calls) and merge.
 # Usage: sh render_final.sh <CASES-topic-dir-name>
 set -eu
