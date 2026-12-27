@@ -26,7 +26,8 @@ Output: `src/CASES/<prefix>_<model>/<topic>/…mp4` (sections + merged full vide
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Original work Copyright (c) 2025 Anno Yanzhe Chen; modifications by the Fusion project.
+Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Upstream Code2Video is MIT licensed; the original MIT license text is preserved in [LICENSE-MIT](LICENSE-MIT) as required by the upstream copyright notice.
 
 ---
 
