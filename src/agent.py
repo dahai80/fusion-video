@@ -1,6 +1,7 @@
 import re
 import argparse
 import json
+import os
 import time
 import random
 import subprocess
@@ -368,14 +369,18 @@ class TeachingVideoAgent:
             try:
                 scene_name = f"{section_id.title().replace('_', '')}Scene"
                 code_file = f"{section_id}.py"
-                cmd = ["manim", "-ql", str(code_file), scene_name]
+                quality = os.environ.get("C2V_QUALITY", "ql")
+                quality_flag = "-qh" if quality == "qh" else "-ql"
+                quality_dir = "1080p60" if quality == "qh" else "480p15"
+                render_timeout = 900 if quality == "qh" else 180
+                cmd = ["manim", quality_flag, str(code_file), scene_name]
 
-                result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=180)
+                result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=render_timeout)
 
                 if result.returncode == 0:
                     video_patterns = [
-                        self.output_dir / "media" / "videos" / f"{code_file.replace('.py', '')}" / "480p15" / f"{scene_name}.mp4",
-                        self.output_dir / "media" / "videos" / "480p15" / f"{scene_name}.mp4",
+                        self.output_dir / "media" / "videos" / f"{code_file.replace('.py', '')}" / quality_dir / f"{scene_name}.mp4",
+                        self.output_dir / "media" / "videos" / quality_dir / f"{scene_name}.mp4",
                     ]
 
                     for video_path in video_patterns:
