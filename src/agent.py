@@ -698,7 +698,17 @@ class TeachingVideoAgent:
             if result.returncode == 0:
                 return str(output_path)
             else:
-                print(f"❌ Failed to merge section videos: {result.stderr}")
+                # stream params differ between optimized and raw renders - re-encode fallback
+                print("⚠️ concat -c copy failed, retrying with re-encode")
+                retry = subprocess.run(
+                    ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(video_list_file),
+                     "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", str(output_path)],
+                    capture_output=True,
+                    text=True,
+                )
+                if retry.returncode == 0:
+                    return str(output_path)
+                print(f"❌ Failed to merge section videos: {retry.stderr[-500:]}")
                 return None
         except Exception as e:
             print(f"❌ Failed to merge section videos: {e}")
