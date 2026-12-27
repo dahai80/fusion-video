@@ -66,3 +66,11 @@ def test_deep_review_verdict(tiny_video, tmp_path):
 def test_deep_join_findings_shape(tiny_video, tmp_path):
     rep = deep.check_join(tiny_video, 1.5, tmp_path)
     assert "findings" in rep and "t" in rep
+
+
+def test_canvas_scene_all_kinds(tmp_path):
+    from fvtools import canvas_scene
+    for kind in ("title", "lower_third", "stat_card", "quote_card"):
+        out = tmp_path / f"{kind}.mp4"
+        canvas_scene.render(kind, "A", "B", out, dur=1.0)
+        assert out.exists() and out.stat().st_size > 4000
