@@ -183,7 +183,7 @@ def topic_to_safe_name(knowledge_point):
 
 
 def get_output_dir(idx, knowledge_point, base_dir, get_safe_name=False):
-    safe_name = topic_to_safe_name(knowledge_point)
+    safe_name = topic_to_safe_name(knowledge_point)[:100].rstrip("-_")  # avoid File name too long
     # Prefix with idx-
     folder_name = f"{idx}-{safe_name}"
     if get_safe_name:
