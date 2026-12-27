@@ -64,6 +64,16 @@ sh render_final.sh <topic-dir-name-under-CASES/FUSION_GLM>
   (intro/outro stingers, letter assembly + underline sweep), piped to
   ffmpeg with no temp files.
   `python -m fvtools.canvas_title "FUSION" "Local-first AI" -o title.mp4`
+- **`fvtools.canvas_scene`** — skia segment renderer for lower thirds,
+  stat cards and quote cards; cuts into the section pipeline like any
+  other clip.
+  `python -m fvtools.canvas_scene lower_third "fusion-mlx" "Local inference engine" -o lt.mp4 --dark`
+- **`fvtools.deep`** — frame-level join inspection (black frames,
+  flashes, frozen frames) and background color check.
+  `python -m fvtools.deep video.mp4 --bg "#e0f2fe"`
+
+Agent skill: [`skills/fusion-video`](skills/fusion-video/SKILL.md)
+packages the whole pipeline as an installable coding-agent skill.
 
 Tests: `python -m pytest tests/test_fvtools.py`.
 
