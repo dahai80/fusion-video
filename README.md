@@ -43,6 +43,30 @@ C2V_STYLE=promo GLM_API_KEY=<key> sh run_glm_fusion.sh --knowledge_point "Your t
 sh render_final.sh <topic-dir-name-under-CASES/FUSION_GLM>
 ```
 
+### fvtools: deterministic QA, foley, kinetic helpers, canvas titles
+
+`src/fvtools/` adds the tooling layer (no LLM involved, all deterministic):
+
+- **`fvtools.review`** — delivery QA: stream properties, decode errors,
+  dead-air detection (frozen frames), scene cuts, loudness (LUFS / true
+  peak). Exit code 1 on FAIL, CI-ready.
+  `python -m fvtools.review video.mp4`
+- **`fvtools.sfx` + `fvtools.foley`** — zero-license foley: whoosh/pop/
+  rise/impact synthesized with pure ffmpeg lavfi filters, placed on
+  detected cuts + section starts, mixed under narration. All sounds are
+  generated, not downloaded — no attribution needed.
+  `python -m fvtools.foley in.mp4 out.mp4`
+- **kinetic helpers on `TeachingScene`** — `wipe()`, `kinetic_reveal()`,
+  `letters_assemble()`, `focus_on()/unfocus()`, `handoff()`,
+  `shadow_card()`, `count_up()` — generated code calls these instead of
+  hand-rolling motion, so promo-style kinetic typography renders reliably.
+- **`fvtools.canvas_title`** — skia-based motion title renderer
+  (intro/outro stingers, letter assembly + underline sweep), piped to
+  ffmpeg with no temp files.
+  `python -m fvtools.canvas_title "FUSION" "Local-first AI" -o title.mp4`
+
+Tests: `python -m pytest tests/test_fvtools.py`.
+
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

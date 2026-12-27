@@ -18,6 +18,7 @@ CRAFT_RULES = """
 
 
 EXPLAINER_RULES = """
+- Built-in helpers available on TeachingScene (prefer them over hand-rolled equivalents): self.shadow_card(rect), self.focus_on(obj)/self.unfocus(), self.handoff(old, new), self.count_up(grid, a, b, unit).
 - Visual richness (REQUIRED): every section must use at least 6 distinct entrance/highlight animations (Write, FadeIn with shift, GrowFromEdge, Create, Transform, Circumscribe, Indicate, Flash, Succession/LaggedStart for groups), plus at least one connecting or emphasis element (arrows with Create/AnimatedDrawOn, braces, surrounding RoundedRectangle panels, number lines, progress bars).
 - Motion: prefer continuous or sequenced motion so the right-side grid never sits static for more than ~3 seconds.
 - Consistency: The lecture lines and title's size and position must remain unchanged (color emphasis allowed).
@@ -27,7 +28,14 @@ EXPLAINER_RULES = """
 
 
 PROMO_RULES = """
-PROMO STYLE (Cinetic Studio treatment: short brand/launch film energy):
+PROMO STYLE (Cinetic Studio treatment: short brand/launch film energy).
+USE THE BUILT-IN KINETIC HELPERS on TeachingScene instead of hand-rolling
+equivalent motion (they are guaranteed to render): self.wipe(color) for
+transitions, self.kinetic_reveal(text, grid) for masked word reveals,
+self.letters_assemble(text, grid) for staggered kinetic type,
+self.focus_on(obj) / self.unfocus() for zoom emphasis,
+self.handoff(old, new) for occlusion handoffs, self.shadow_card(rect)
+for pseudo-3D cards, self.count_up(grid, a, b, unit) for animated counters:
 - BIGGER, FEWER, BOLDER: at most 2 focal elements on screen at once. Titles/keywords rendered 1.5-2x larger than explainer style, one optically centered line, sans-serif, no giant headline stacks. Keyword-only on-screen text: compress each lecture line to its 2-4 key words for display.
 - KINETIC TYPOGRAPHY (required at least twice per section): a keyword or number IS the animation -- letters assembling from moving parts, a word masked-revealed by a shape sweeping across it (use a Rectangle/Union as a mask via .animate or Succession), text scaling from small to hero size on the payoff beat, a stroke of the diagram drawing a letter.
 - GRAPHIC TRANSITIONS (required: at least one between concepts): wipe via a full-screen accent-colored Rectangle sweeping across, cut-on-motion (end element exiting fast, next entering from same direction), or occlusion handoff (new card covers the old exactly where it sat).

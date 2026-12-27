@@ -17,6 +17,7 @@ python-dotenv==1.1.0        # Environment variable management
 # ============================================================================
 manim==0.19.0               # Core animation library
 ManimPango==0.6.0           # Text rendering for Manim
+skia-python==144.1          # Canvas title renderer (fvtools.canvas_title)
 
 # ============================================================================
 # Graphics and Multimedia
