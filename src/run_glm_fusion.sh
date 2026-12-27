@@ -22,12 +22,11 @@ MAX_REGENERATE_TRIES=10
 MAX_FEEDBACK_GEN_CODE_TRIES=3
 MAX_MLLM_FIX_BUGS_TRIES=3
 
-# NOTE: --use_feedback needs a Gemini VLM (Critic), --use_assets needs IconFinder.
-# GLM endpoint only covers Planner/Coder, so both are off.
+# NOTE: --use_assets still needs IconFinder (off). Critic runs on GLM vision now.
 exec "$PY" agent.py \
   --API "$API" \
   --folder_prefix "$FOLDER_PREFIX" \
-  --no_feedback \
+  --use_feedback \
   --no_assets \
   --max_code_token_length "$MAX_CODE_TOKEN_LENGTH" \
   --max_fix_bug_tries "$MAX_FIX_BUG_TRIES" \
