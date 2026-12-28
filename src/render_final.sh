@@ -39,5 +39,5 @@ done
 echo "[render-final] $n sections in concat list"
 
 # merge in section order (concat demuxer resolves relative paths against the list file dir)
-ffmpeg -y -f concat -safe 0 -i final_hd/list.txt -c:v libx264 -preset fast -pix_fmt yuv420p final_hd/full_hd.mp4
+ffmpeg -y -f concat -safe 0 -i final_hd/list.txt -c:v libx264 -preset fast -crf 18 -pix_fmt yuv420p final_hd/full_hd.mp4
 echo "[render-final] done: $DIR/final_hd/full_hd.mp4"
