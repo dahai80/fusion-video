@@ -10,6 +10,7 @@
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r src/requirements.txt
 sh src/run_glm_fusion.sh --preview --local "数据从手机经过网关传到数据库。"
+sh src/run_glm_fusion.sh --preview --variations 3 --local "手机 → 网关 → [搜索、数据库] → 服务器"
 sh src/run_glm_fusion.sh --preview --local "展示反馈闭环：采集 → 评估 → 训练 → 部署 → 采集。"
 ```
 
@@ -21,12 +22,29 @@ sh src/run_glm_fusion.sh --preview --local "展示反馈闭环：采集 → 评�
 | 看 480p15 预览 | `sh src/run_glm_fusion.sh --preview --storyboard examples/remote-promo.json` |
 | 导出 1080p60 | `sh src/run_glm_fusion.sh --storyboard examples/remote-promo.json` |
 
+## 同一份内容，逐镜选画面
+
+默认生成一版。程序先根据内容、标签长度、对象数量和前后镜头选构图，再用实际字体测量位置。相邻镜头尽量变换构图，往返操作保持设备位置一致。自动选中的单镜放不下时，会在兼容的构图里重试。原始数字和单位保持不变。
+
+```sh
+sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/compositions.json
+sh src/run_glm_fusion.sh --preview --variations 3 --local "对比加载耗时，首次 480 ms，再次 320 ms，缓存命中 82 ms。示例数据。"
+sh src/run_glm_fusion.sh --preview --variations 3 --local "包裹从仓库经配送车送到门店。"
+```
+
+1. 打开命令末尾的 `index.preview.html`，保留同目录下的各版文件。切换镜头，一起播放，拖动进度，或查看定格。
+2. 逐镜点“选用”。往返镜头会一起切换。同一构图只显示一次，展开“全部整片”可看其他组合。
+3. 点“导出所选分镜”，用 `sh src/run_glm_fusion.sh --storyboard 选中的文件.json` 渲染高清。此步在本地运行，无需模型。
+
+`--variations N` 只规划一次内容，再生成 N 个不同的整片组合。多版只使用结构化分镜，已核验的相同镜头可复用。两镜各有三种独立构图时，可以生成九版。全零读数只有一种画法，手动锁定和往返联动也会减少组合数。请求超过可用数量时会提示实际数量。`--plan-only` 可先查看各版计划，`--seed 1` 可以只换一个可复现的组合。
+
 ## 按内容选镜
 
 | 内容 | 分镜类型 | 输入要点 |
 | --- | --- | --- |
-| 图片转存、请求传递 | [`route`](examples/cache.json) | 按传递顺序列出 2–4 站，图片用 `payload: "image"` |
-| 性能对比 | [`compare`](examples/compare.json) | 2–4 组名称、数值和同一个单位。两项用横条，三到四项用竖柱 |
+| 图片、文档、包裹或请求传递 | [`route`](examples/cache.json) | 按传递顺序列出 2–4 站。可用 `track` 横向跟随、`weave` 分步展开、`relay` 逐段特写 |
+| 并行、汇合、回流和局部强调 | [`scene`](examples/compositions.json) | 用事件组合 2–8 个对象。可用 `flow` 全景、`weave` 分步、`relay` 交接 |
+| 性能对比 | [`compare`](examples/compare.json) | 2–4 组名称、数值和同一个单位。横条、竖柱、分格都使用同一零点与尺度 |
 | 分期走势 | [`trend`](examples/variety.json) | 按顺序给出 3–6 个等间距的时期和数值 |
 | 整体构成 | [`share`](examples/variety.json) | 2–5 个百分比，合计须为 100%。独立的成功率用 `compare` |
 | 反馈闭环 | [`cycle`](examples/variety.json) | 3–4 个不同阶段，末尾自动回到起点 |
@@ -36,17 +54,39 @@ sh src/run_glm_fusion.sh --preview --local "展示反馈闭环：采集 → 评�
 
 示例数据应标记 `illustrative: true`。只改一镜后重新运行，未变且通过校验的镜头会复用。预览和高清成片分开保存，缺镜或校验失败时保留上一版成片。
 
-## 接入小模型
+### 组合新场景
+
+用 `from` 和 `to` 表达传递，用数组表达并行或汇合，用 `focus` 把注意力带回某个对象。每镜最多 12 个事件，每次最多分成 4 路或合并 4 路。程序根据实际图形与标签位置规划路径。可以从[对象词表](src/fvtools/subjects.py)给陌生名称指定 `icons`。
+
+```json
+[
+  {
+    "title": "两路查询后汇总",
+    "kind": "scene",
+    "events": [
+      {"from": "网关", "to": ["搜索", "数据库"]},
+      {"focus": "搜索"},
+      {"from": ["搜索", "数据库"], "to": "服务器"}
+    ],
+    "composition": {"emphasis": "overview"}
+  }
+]
+```
+
+可省略 `composition` 交给程序选择，也可以用 `emphasis` 提示 `overview` 全貌、`sequence` 顺序、`detail` 细节或 `result` 结果。要锁定构图，填入 `"composition":{"layout":"flow","reveal":"progressive"}`。`flow` 和 `weave` 支持 `progressive` 逐步出现或 `together` 同时出现。各类型可用构图见[英文表格](README.md#write-a-storyboard)。
+
+## 接入文本模型
 
 先确认服务地址，再设置 `CLAUDE_BASE_URL`、`CLAUDE_MODEL` 和 `GLM_API_KEY`。兼容 OpenAI 的文本模型可直接用下面的方式试跑。
 
 ```sh
 sh src/run_glm_fusion.sh --preview --directed-only --knowledge_point "示例数据，对比两次耗时，优化前 480 ms，优化后 320 ms。"
+sh src/run_glm_fusion.sh --preview --variations 3 --knowledge_point "网关把请求同时发给搜索和数据库，再把结果汇总到服务器。"
 ```
 
-`--directed-only` 限制模型只使用内置分镜。程序负责排版、绘图和动作。去掉此选项后可生成自定义 Python，请在可信隔离环境中运行。高清模式默认向配置的服务发送抽样帧进行视觉复核，纯文本模型可加 `--no_feedback`。
+`--directed-only` 让模型只描述对象、动作和关系。程序负责排版、绘图和动作。单版模型模式去掉此选项后可生成自定义 Python，请在可信隔离环境中运行。高清模式默认向配置的服务发送抽样帧进行视觉复核，纯文本模型可加 `--no_feedback`。多版的视觉复核只记录建议，保持各版内容一致。
 
-本地结果在 `src/CASES/FUSION_LOCAL/`，模型结果在 `src/CASES/FUSION_GLM/`。查看 `rendered_storyboard.json` 和 `review.json` 了解采用的分镜及检查结果，预览文件名带 `.preview`。自动检查能发现常见的文字重叠、裁切和仅有细线的画面，仍需人工核对事实、动作含义和短暂遮挡。
+本地结果在 `src/CASES/FUSION_LOCAL/`，模型结果在 `src/CASES/FUSION_GLM/`。单版的 `composition.json` 和多版的 `variations/` 下的 `choices.json` 记录候选构图和选择依据。查看 `rendered_storyboard.json` 和 `review.json` 了解实际采用的分镜及检查结果，预览文件名带 `.preview`。自动检查能发现常见的文字重叠、裁切和仅有细线的画面，仍需人工核对事实、动作含义和短暂遮挡。
 
 ---
 

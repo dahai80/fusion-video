@@ -13,6 +13,7 @@ Produce a storyboard from a topic, preview locally, then render and inspect the 
 Use `C2V_STYLE=auto` by default. A product promo leads with an action. An explainer follows the object or causal change. Use `explainer` or `promo` for an explicit override. Both retain the original sky-blue background `#e0f2fe`.
 
 - For an object in motion, use `route` in travel order. Keep mobile and desktop devices in place when motion reverses.
+- For branching paths, joins, returns and focus changes, describe a `scene` with ordered `events`. Name participants consistently. Use arrays for parallel senders or receivers. Use `payload` to identify an image, document, parcel, screen stream, touch or data. See `examples/compositions.json`.
 - For measurements, use `compare` with matching labels, values and one unit. Preserve example markers. Reject unsupported data.
 - Use `trend` for 3–6 ordered categories. Use `share` for parts of a whole totaling exactly 100%. Keep independent rates on a shared scale in `compare`.
 - For a repeating process use `cycle` with 3–4 distinct stages in order. The renderer closes the loop.
@@ -21,7 +22,11 @@ Use `C2V_STYLE=auto` by default. A product promo leads with an action. An explai
 
 ## Preview and export
 
+Start with automatic composition for any model. For a choice of treatments run `--preview --variations 3` on a single brief or board. Use the local comparison page to choose shots and export the mixed JSON. Keep linked return trips together. Use the saved JSON with `--storyboard` for HD. A specific `composition.layout` locks that shot. Use `composition.emphasis` for a softer preference of `overview`, `sequence`, `detail` or `result`. A seed reproduces a cut from a fixed plan.
+
 ```sh
+sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/compositions.json
+sh src/run_glm_fusion.sh --preview --variations 3 --local "Phone -> Gateway -> [Search, Database] -> Server"
 sh src/run_glm_fusion.sh --preview --local "Feedback loop: Collect -> Review -> Train -> Deploy"
 sh src/run_glm_fusion.sh --preview --storyboard examples/variety.json
 sh src/run_glm_fusion.sh --plan-only --storyboard examples/compare.json
@@ -39,7 +44,7 @@ Configure `GLM_API_KEY`, `CLAUDE_BASE_URL` and `CLAUDE_MODEL` for the intended e
 sh src/run_glm_fusion.sh --preview --directed-only --knowledge_point "Show a request going from phone to gateway to server."
 ```
 
-Use `--directed-only` with small models to restrict the planner to built-in scenes and disable model-written Python. Output goes under `src/CASES/FUSION_GLM/<index>-<topic>--<style>/`. Look at the sampled frames and check facts against the original request. A passing media verdict and a successful vision review are separate results. Structured shots in `rendered_storyboard.json` can be replayed through the local command. Generated code and direct Python re-renders require a trusted environment.
+Use `--directed-only` to restrict a model to structured scenes and disable model-written Python. Multiple variations always use this mode. They share one content plan and treat vision feedback as advisory. Output goes under `src/CASES/FUSION_GLM/<index>-<topic>--<style>/`. Look at the sampled frames and check facts against the original request. A passing media verdict and a successful vision review are separate results. Structured shots in `rendered_storyboard.json` can be replayed through the local command. Generated code and direct Python re-renders require a trusted environment.
 
 ## 1080p re-render (no LLM calls)
 

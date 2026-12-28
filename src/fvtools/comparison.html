@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fusion Video</title>
+<style>
+:root{font:16px/1.45 system-ui,"PingFang SC",sans-serif;color:#0f172a;background:#f8fbff;--blue:#075fbc;--line:#cbddee}
+*{box-sizing:border-box}body{margin:0 auto;width:min(94%,1590px);padding:clamp(16px,3vw,50px) 0}
+header,.tools,.row,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header{padding-bottom:20px;border-bottom:1px solid var(--line)}
+strong{letter-spacing:-.04em;font-size:23px}strong span,em{color:var(--blue);font-style:normal}
+button,a{font:inherit;font-weight:540;color:inherit;cursor:pointer;border:1px solid transparent;text-decoration:none;border-radius:9px;background:transparent;padding:9px 13px}
+button:hover,a:hover{background:#e0f2fe}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #217fd1;outline-offset:3px}
+button[aria-pressed=true],#save,button.current{background:var(--blue);color:white}#save:hover{background:#064d99}
+nav{padding:20px 0;display:flex;overflow:auto;gap:8px}
+nav button{flex-shrink:0;font-size:14px;border-color:var(--line);max-width:275px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+h1{font-size:clamp(23px,2.9vw,43px);margin:0;letter-spacing:-.045em;line-height:1.18;overflow-wrap:anywhere}
+h2{font-size:18px;font-weight:600;margin:0;line-height:1.4}
+#current{padding:22px 0}#counter,small{font-size:14px;color:#496179;font-variant-numeric:tabular-nums}
+#counter{white-space:nowrap;letter-spacing:.05em}
+#takes{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:clamp(14px,1.35vw,28px)}
+article{background:white;border:1px solid var(--line);border-radius:15px;overflow:hidden;min-width:0}
+article.chosen{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+video{width:100%;display:block;aspect-ratio:16/9;background:#e0f2fe}
+article .row{padding:12px 15px;gap:8px}article button{font-size:15px;border-color:var(--line)}article a{font-size:14px;color:var(--blue);padding:6px}
+.tools{margin-top:20px;gap:8px}.tools button{background:white;border-color:var(--line)}.tools button:hover{background:#e0f2fe}
+#position{accent-color:var(--blue);min-width:100px;flex:1;cursor:pointer;margin:0 14px}
+footer{margin-top:19px;color:#465c73;font-size:14px}
+details{margin-top:18px;font-size:15px}summary{color:var(--blue);cursor:pointer}details a{display:inline-block}
+@media(max-width:1000px){#takes{grid-template-columns:repeat(2,minmax(0,1fr))}#takes article:only-child{grid-column:1/-1}}
+@media(max-width:740px){#takes{grid-template-columns:1fr}.tools{position:sticky;bottom:0;background:#f8fbff;padding:9px 0}#position{margin:0}header{gap:6px}.actions{gap:3px}article .row{padding:9px 12px}}
+@media(prefers-reduced-motion:no-preference){button,a{transition:background .15s,color .15s}}
+</style>
+<header><strong>Fusion <span>Video</span></strong><div class="actions"><button id="reset"></button><button id="save"></button></div></header>
+<nav></nav>
+<main>
+<div id="current" class="row"><h1></h1><span id="counter"></span></div>
+<div id="takes"></div>
+<div class="tools"><button id="play"></button><input type="range" min="0" max="1000" value="1000" id="position"><button id="end"></button></div>
+<footer role="status"></footer>
+<details hidden><summary></summary></details>
+</main>
+<script type="application/json" id="data"><!--CHOICES--></script>
+<script>
+"use strict";
+const $ = selector => document.querySelector(selector);
+const {takes, groups, style} = JSON.parse($("#data").textContent);
+const sections = takes[0].sections;
+const zh = sections.some(s => /[\u3400-\u9fff]/.test(s.title));
+const t = (cn,en) => zh ? cn : en;
+const names = {
+  track:"横向跟随",weave:"分步展开",relay:"逐段特写",flow:"关系全景",loop:"循环回路",
+  closeup:"侧面特写",hero:"产品居中",inspect:"局部放大",bars:"横条对比",columns:"同轴竖柱",
+  tiles:"分格对照",area:"面积走势",ring:"环形占比",ribbon:"比例长条",mosaic:"面积分割",
+  stack:"立体分层",cutaway:"嵌套剖面",strata:"分层展开",proof:"边上作方",balance:"等比方格",
+  dissection:"拼合证明",zero:"共同零点"
+};
+const choices = sections.map(() => 0);
+const players = [];
+const letter = n => n < 26 ? String.fromCharCode(65+n) : String(n+1);
+const pad = n => String(n).padStart(2,"0");
+let current = 0, playing = false;
+document.documentElement.lang = t("zh-CN", "en");
+document.title = t("分镜对比","Compare shots")+" · Fusion Video";
+$("nav").ariaLabel = t("选择镜头","Select a shot");
+$("#position").ariaLabel = t("查看相同播放进度","Seek by relative progress");
+$("#end").textContent = t("看定格","Final frames");
+$("#save").textContent = t("导出所选分镜","Save storyboard");
+$("#reset").textContent = t("恢复推荐","Reset picks");
+let visible = [];
+function element(tag,parent,text){
+  const item = document.createElement(tag);
+  if(text!==undefined) item.textContent = text;
+  parent.append(item);
+  return item;
+}
+function stop(){
+  playing = false;
+  players.forEach(v => v.pause());
+  $("#play").textContent = t("一起播放","Play all");
+}
+function seek(video){
+  if(Number.isFinite(video.duration)){
+    video.currentTime = Math.min(video.duration*$("#position").value/1000,Math.max(0,video.duration-0.06));
+  }
+}
+function seekAll(){
+  stop();
+  players.forEach(seek);
+}
+function group(){
+  return groups.find(indices => indices.includes(current));
+}
+function movieLink(parent,take,text){
+  const link = element("a",parent,text+" ↗");
+  link.href = take.movie;
+  link.target = "_blank";
+  link.rel = "noopener";
+}
+function refresh(){
+  const selected = choices[current];
+  [...$("nav").children].forEach((item,i) => {
+    item.classList.toggle("current",i===current);
+    item.setAttribute("aria-current",i===current ? "step":"false");
+    item.textContent = pad(i+1)+" · "+letter(choices[i])+"   "+sections[i].title;
+  });
+  [...$("#takes").children].forEach((card,index) => {
+    const k = visible[index];
+    card.classList.toggle("chosen",k===selected);
+    const btn = card.querySelector("button");
+    btn.setAttribute("aria-pressed",String(k===selected));
+    btn.textContent = k===selected ? t("已选","Selected") : t("选用","Choose");
+  });
+  const linked = group().length>1 ? t(" · 往返镜头会一起切换"," · Return shots stay paired") : "";
+  $("footer").textContent = t("所选版本","Your picks")+"   "+choices.map((k,i) => pad(i+1)+" "+letter(k)).join("   /   ")+linked;
+}
+function show(i){
+  stop();
+  current = i;
+  $("h1").textContent = sections[i].title;
+  $("#counter").textContent = pad(i+1)+" / "+pad(sections.length);
+  $("#position").value = 1000;
+  players.length = 0;
+  $("#takes").replaceChildren();
+  const distinct = new Map();
+  takes.forEach((take,k) => {
+    const key = JSON.stringify(group().map(j => take.sections[j].composition));
+    if(!distinct.has(key)) distinct.set(key, k);
+  });
+  visible = [...distinct.values()];
+  $("details").hidden = visible.length===takes.length;
+  $("#takes").style.setProperty("--cols",Math.min(3,visible.length));
+  visible.forEach(k => {
+    const take = takes[k];
+    const layout = take.sections[i].composition.layout;
+    const card = element("article",$("#takes"));
+    const head = element("div",card);
+    head.className = "row";
+    const title = element("h2",head,letter(k)+"   "+(zh && names[layout] || layout));
+    if(k===0) element("small",head,t("自动推荐","Recommended"));
+    const video = element("video",card);
+    players.push(video);
+    video.preload = "auto";
+    video.muted = video.playsInline = true;
+    video.setAttribute("aria-label",title.textContent+" · "+sections[i].title);
+    video.onloadedmetadata = () => { if(!playing) seek(video); };
+    video.ontimeupdate = () => {
+      if(playing && players.includes(video) && video.duration && players.every(v => !(v.duration>video.duration))){
+        $("#position").value=1000*video.currentTime/video.duration;
+      }
+    };
+    video.onended = () => {
+      if(players.every(v => v.ended)){ stop(); $("#position").value=1000; }
+    };
+    video.onerror = () => {
+      if(players.includes(video)) $("footer").textContent = t("视频无法读取，请保留完整输出目录。","Clip unavailable. Keep the complete output directory.");
+    };
+    video.src = take.clips[i];
+    const actions = element("div",card);
+    actions.className = "row";
+    movieLink(actions,take,t("查看整片","Full video"));
+    const btn = element("button",actions);
+    btn.setAttribute("aria-label",t("选择版本 ","Choose take ")+letter(k));
+    btn.onclick = () => { group().forEach(j => choices[j]=k); refresh(); };
+  });
+  refresh();
+}
+sections.forEach((s,i) => { element("button",$("nav")).onclick = () => show(i); });
+$("summary").textContent = t("全部整片","All full videos")+" · "+takes.length;
+takes.forEach((take,k) => movieLink($("details"),take,letter(k)));
+$("#play").onclick = () => {
+  if(playing){stop();return;}
+  if(Number($("#position").value)>=999) $("#position").value=0;
+  playing = true;
+  $("#play").textContent = t("暂停","Pause");
+  players.forEach(video => {
+    if(Number($("#position").value)===0) video.currentTime=0;
+    if(!video.ended) video.play().catch(err => { if(err.name!=="AbortError" && players.includes(video)) stop(); });
+  });
+};
+$("#position").oninput = seekAll;
+$("#end").onclick = () => { $("#position").value=1000; seekAll(); };
+$("#reset").onclick = () => { choices.fill(0); refresh(); };
+$("#save").onclick = () => {
+  const board = {style,sections:choices.map((k,i) => takes[k].sections[i])};
+  const file = new Blob([JSON.stringify(board,null,2)],{type:"application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = "fusion-selection-"+choices.map(letter).join("")+".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),30000);
+};
+show(0);
+</script>
+</html>
