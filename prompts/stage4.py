@@ -1,101 +1,47 @@
-# MLLM feedback
+from .direction import direction, treatment
 
 
-def get_prompt4_layout_feedback(section, position_table):
-    return f"""
-1. ANALYSIS REQUIREMENTS:
-- Analyze this Manim educational video ONLY for layout and spatial positioning issues.
-- Use the provided reference image for precise spatial analysis.
-- Focus on eliminating overlaps, obstructions, and optimizing grid space utilization.
+def get_prompt4_layout_feedback(section, position_table, style=None):
+    return f"""Review the sampled frames of a Manim CE 0.19 scene in chronological order.
+{direction(style or treatment())}
+Intended result: {section.title}
+Narration (off-screen): {section.lecture_lines}
+Visible actions: {section.animations}
+Placements in code: {position_table}
 
-2. Content Context:
-- Title: {section.title}
-- Lecture Lines: {'; '.join(section.lecture_lines)}
-- Current Grid Occupancy: {position_table}
-
-3. Visual Anchor System (6*6 grid, right side only):
-```
-lecture |  A1  A2  A3  A4  A5  A6
-        |  B1  B2  B3  B4  B5  B6
-        |  C1  C2  C3  C4  C5  C6
-        |  D1  D2  D3  D4  D5  D6
-        |  E1  E2  E3  E4  E5  E6
-        |  F1  F2  F3  F4  F5  F6
-```
-- Point positioning (point, one-word label): self.place_at_grid(obj, 'B2', scale_factor=0.8)
-- Area positioning (over-two-words label, fomula, group): self.place_in_area(obj, 'A1', 'C3', scale_factor=0.7)
-
-4. LAYOUT ASSESSMENT (Check ALL):
-- Obstruction: Animations blocking left-side lecture notes [ATTENTION]
-- Overlap: Animation elements (formulas, labels, shapes) overlapping
-- Off-screen: Elements cut off or outside visible area [ESPECIALLY for LONG LABEL]
-- Grid violations: Poor grid space utilization
-- Check if there are any elements that should fade out but do not
-
-5. MANDATORY CONSTRAINTS:
-- Color: Provide hexadecimal color codes for unclear colors.
-- Font/Scale: Adjust font sizes and asset scales for grid positions.
-- Consistency: Do not apply any animation to the lecture lines except for color changes; The lecture lines and title's size and position must remain unchanged.
-- Asset: Only adjust Existing PNG assets' size and position.
-- Proximity: Ensure labels stay within 1 grid unit of their objects.
-
-6. IMPORTANT: Output MUST follow this exact JSON structure:
-{{
-    "layout": {{
-        "has_issues": true,
-        "improvements": [
-            {{
-                "problem": "Specific issue description (concise)",
-                "solution": "Line X: self.place_at_grid() or self.place_in_area()",
-                "line_number": X,
-                "object_affected": "obj_name"
-            }},
-            ...
-        ]
-    }}
-}}
-
-7. SOLUTION REQUIREMENTS:
-- Provide specific grid coordinates in solutions
-- List up to 3 layout problems that most affect the visual experience!
-- Do not give the video timestamp
-- Give concise problem descriptions but detailed, actionable solutions
-- Subsequent solution positions should not overlap with previous solution positions
+The A1-F6 grid spans the full frame below the title. No lecture column is required.
+Check clipping, collisions, disappearing or duplicate text, weak contrast, tiny subjects,
+incorrect units or visual direction, and ambiguous changes. Fix only defects evident in the
+frames. Do not infer playback smoothness, speed or exact timings from sparse samples.
+Give at most 3 specific corrections. Cite a frame and the object for each. Keep supplied
+values, direction of travel and the meaning of the example. If no issues return false
+and an empty list. Return only JSON in this shape:
+{{"layout":{{"has_issues":true,"improvements":[{{"problem":"...","solution":"..."}}]}}}}
 """
 
 
 def get_feedback_list_prefix(feedback_improvements):
-    """
-    Please specifically focus on:
-    - Making sure animations correspond correctly to lecture content
-    - Improving animation clarity and readability
-    - Fixing any positioning or alignment issues
-    - Ensuring proper visual hierarchy and focus
-    """
-    # -----------------------------------------------------------------------------
-    return f"""       
-MLLM FEEDBACK IMPROVEMENTS: Based on video analysis, please address these issues:
-{chr(10).join([f"- {improvement}" for improvement in feedback_improvements])}
-"""
+    return "\n".join(f"- {item}" for item in feedback_improvements)
 
 
 def get_feedback_improve_code(feedback, code):
-    return f"""
-You are a Manim v0.19.0 educational animation expert.
-
-MUST KEEP (MANDATORY):
-- Based on the following feedback, improve the current Manim code.
-- Use light colors in the animations or labels!
-- Do not apply any animation to the lecture lines except for color changes; their size and position must remain unchanged.
-- Output only the updated full Python code. No explanation.
-
-Feedback:
+    return f"""Correct only these visible issues in the Manim CE 0.19 subclass.
 {feedback}
-
----
-
-Current Code:
-```python
+Preserve the class name, all claims, units, object continuity and full-frame composition.
+TeachingScene is supplied. Use self.ink, self.muted and self.accent on self.bg.
+Keep narration off-screen. Return just the complete corrected subclass, no imports.
 {code}
-```
+"""
+
+
+def get_feedback_revise_labels(section, feedback):
+    return f"""A directed shot uses a fixed layout. Apply only the text corrections supported by
+the review. Shorten crowded wording without changing facts, numbers, language, ranges,
+units, order, or direction. Do not introduce new claims. If no wording change will
+address the issue, return an empty JSON object.
+Title: {section.title}
+Shot: {section.visual}
+Review: {feedback}
+Return only JSON with the changed fields. Allowed keys: "title", "labels" (same number
+of labels in the same order, route or layers only), "detail" (focus only).
 """

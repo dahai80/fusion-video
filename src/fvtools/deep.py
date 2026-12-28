@@ -26,6 +26,8 @@ JOIN_RADIUS = 0.25  # seconds inspected on each side of a cut
 
 
 def _extract_frames(video, start, end, fps, outdir):
+    # Never reuse the tail of an earlier, longer extraction.
+    outdir = Path(tempfile.mkdtemp(dir=outdir))
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-ss", str(max(0, start)), "-t", str(end - start),
          "-i", str(video), "-vf", f"fps={fps}", "-pix_fmt", "rgb24", str(outdir / "f%04d.png")],
@@ -63,7 +65,6 @@ def check_join(video, t, tmp):
 
 def check_color(video, expected_bg, tmp):
     """Sample mid-video frame corners vs expected background color."""
-    frames = _extract_frames(video, 0, 0, 1, tmp)  # no-op to validate tmp
     dur = subprocess.run(["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
                           "-of", "csv=p=0", str(video)], capture_output=True, text=True).stdout.strip()
     t = float(dur) / 2

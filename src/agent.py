@@ -1,20 +1,39 @@
 import re
 import argparse
+import hashlib
 import json
 import os
 import time
 import random
+import shutil
+import tempfile
+import sys
 import subprocess
-from typing import List, Dict, Any, Optional, Tuple, Callable
+from typing import List, Dict, Any, Optional, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed, ThreadPoolExecutor
 
+# Direct invocation from src/ also needs the repository's prompts package.
+if __name__ in ("__main__", "__mp_main__"):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from gpt_request import *
 from prompts import *
+from prompts.direction import treatment
+from prompts.stage1 import get_prompt_beats
+from fvtools.planner import outline_document, plan_from_objects, read_json
+from fvtools.storyboard import apply_copy_edit, check_brief, check_outline, check_storyboard, directed_code, local_document
+from prompts.stage4 import get_feedback_revise_labels
+from fvtools.review import review, inspect_motion
 from utils import *
 from scope_refine import *
 from external_assets import process_storyboard_with_assets
+
+
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 @dataclass
@@ -23,6 +42,7 @@ class Section:
     title: str
     lecture_lines: List[str]
     animations: List[str]
+    visual: Optional[dict] = None
 
 
 @dataclass
@@ -53,6 +73,11 @@ class RunConfig:
     max_regenerate_tries: int = 10
     max_feedback_gen_code_tries: int = 3
     max_mllm_fix_bugs_tries: int = 3
+    style: Optional[str] = None
+    storyboard_path: Optional[str] = None
+    local_brief: bool = False
+    directed_only: bool = False
+    plan_only: bool = False
 
 
 class TeachingVideoAgent:
@@ -66,11 +91,16 @@ class TeachingVideoAgent:
         """1. Global parameter"""
         self.learning_topic = knowledge_point
         self.idx = idx
-        self.cfg = cfg
+        self.cfg = cfg = cfg or RunConfig()
+        self.style = treatment(knowledge_point) if cfg.style in (None,"auto") else cfg.style
+        if self.style not in ("explainer", "promo"):
+            raise ValueError(f"Unknown treatment: {self.style}")
 
-        self.use_feedback = cfg.use_feedback
-        self.use_assets = cfg.use_assets
-        self.API = cfg.api
+        self.offline = bool(cfg.storyboard_path or cfg.local_brief)
+        self.directed_only = self.offline or cfg.directed_only
+        self.use_feedback = cfg.use_feedback and not self.offline
+        self.use_assets = cfg.use_assets and not self.offline
+        self.API = None if self.offline else cfg.api
         self.feedback_rounds = cfg.feedback_rounds
         self.iconfinder_api_key = cfg.iconfinder_api_key
         self.max_code_token_length = cfg.max_code_token_length
@@ -82,9 +112,11 @@ class TeachingVideoAgent:
         """2. Path for output"""
         self.folder = folder
         self.output_dir = get_output_dir(idx=idx, knowledge_point=self.learning_topic, base_dir=folder)
+        self.output_dir = self.output_dir.with_name(f"{self.output_dir.name}--{self.style}")
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-        self.assets_dir = Path(*self.output_dir.parts[: self.output_dir.parts.index("CASES")]) / "assets" / "icon"
+        source_dir = Path(__file__).resolve().parent
+        self.assets_dir = source_dir / "assets" / "icon"
         self.assets_dir.mkdir(exist_ok=True)
 
         """3. ScopeRefine & Anchor Visual"""
@@ -92,23 +124,22 @@ class TeachingVideoAgent:
         self.extractor = GridPositionExtractor()
 
         """4. External Database"""
-        knowledge_ref_mapping_path = (
-            Path(*self.output_dir.parts[: self.output_dir.parts.index("CASES")]) / "json_files" / "long_video_ref_mapping.json"
-        )
+        knowledge_ref_mapping_path = source_dir / "json_files" / "long_video_ref_mapping.json"
         with open(knowledge_ref_mapping_path) as f:
             self.KNOWLEDGE2PATH = json.load(f)
-        self.knowledge_ref_img_folder = (
-            Path(*self.output_dir.parts[: self.output_dir.parts.index("CASES")]) / "assets" / "reference"
-        )
-        self.GRID_IMG_PATH = self.knowledge_ref_img_folder / "GRID.png"
+        self.knowledge_ref_img_folder = source_dir / "assets" / "reference"
 
         """5. Data structure"""
         self.outline = None
+        self.planned_shots = None
+        self.plan_source = "storyboard"
         self.enhanced_storyboard = None
         self.sections = []
         self.section_codes = {}
         self.section_videos = {}
         self.video_feedbacks = {}
+        self.review_status = {}
+        self.shot_checks = {}
 
         """6. For Efficiency"""
         self.token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -122,21 +153,12 @@ class TeachingVideoAgent:
             self.token_usage["total_tokens"] += usage.get("total_tokens", 0)
         return response
 
-    def _request_video_api_and_track_tokens(self, prompt, video_path):
-        """Wraps video API requests and accumulates token usage automatically"""
-        response, usage = request_glm_video_img(prompt=prompt, video_path=video_path, image_path=self.GRID_IMG_PATH)
-
-        if usage:
-            self.token_usage["prompt_tokens"] += usage.get("prompt_tokens", 0)
-            self.token_usage["completion_tokens"] += usage.get("completion_tokens", 0)
-            self.token_usage["total_tokens"] += usage.get("total_tokens", 0)
-        return response
-
     def get_serializable_state(self):
         """返回可以序列化保存的Agent状态"""
         return {"idx": self.idx, "knowledge_point": self.learning_topic, "folder": self.folder, "cfg": self.cfg}
 
     def generate_outline(self) -> TeachingOutline:
+        check_brief(self.learning_topic)
         outline_file = self.output_dir / "outline.json"
 
         if outline_file.exists():
@@ -150,13 +172,14 @@ class TeachingVideoAgent:
                 if (img_name := self.KNOWLEDGE2PATH.get(self.learning_topic)) is not None
                 else None
             )
-            prompt1 = get_prompt1_outline(knowledge_point=self.learning_topic, reference_image_path=refer_img_path)
+            prompt1 = get_prompt1_outline(knowledge_point=self.learning_topic, reference_image_path=refer_img_path, style=self.style)
 
-            print(f"📝 Generating Outline...")
+            print("📝 Generating Outline...")
 
             for attempt in range(1, self.max_regenerate_tries + 1):
-                api_func = self._request_api_and_track_tokens if refer_img_path else self._request_api_and_track_tokens
-                response = api_func(prompt1, max_tokens=self.max_code_token_length)
+                api_func = self._request_api_and_track_tokens
+                prompt = get_prompt_beats(self.learning_topic) if attempt == 1 and not self.use_assets else prompt1
+                response = api_func(prompt, max_tokens=self.max_code_token_length)
                 if response is None:
                     print(f"⚠️ Attempt {attempt} failed, retrying...")
                     if attempt == self.max_regenerate_tries:
@@ -171,15 +194,37 @@ class TeachingVideoAgent:
                         content = str(response)
                 content = extract_json_from_markdown(content)
                 try:
-                    outline_data = json.loads(content)
+                    try:
+                        outline_data = outline_document(read_json(content), self.learning_topic)
+                        check_outline(outline_data, self.learning_topic)
+                    except ValueError:
+                        # Salvage only an unambiguous sequence explicitly specified in the brief.
+                        recovered = plan_from_objects(self.learning_topic, [], self.style)
+                        if not recovered:
+                            raise
+                        outline_data = outline_document(recovered, self.learning_topic)
+                        self.planned_shots = recovered
+                        self.plan_source = "brief_recovery"
                     with open(self.output_dir / "outline.json", "w", encoding="utf-8") as f:
                         json.dump(outline_data, f, ensure_ascii=False, indent=2)
                     break
-                except json.JSONDecodeError:
-                    print(f"⚠️ Outline format invalid on attempt {attempt}, retrying...")
+                except ValueError as exc:
+                    prompt1 += f"\nYour previous JSON was rejected: {exc}. Return a complete corrected JSON object."
+                    print(f"⚠️ Invalid outline on attempt {attempt}: {exc}")
                     if attempt == self.max_regenerate_tries:
-                        raise ValueError("Outline format invalid multiple times, check prompt or API response")
+                        raise ValueError(f"Planning failed after {attempt} attempt(s): {exc}") from exc
 
+        check_outline(outline_data, self.learning_topic)
+        if not self.use_assets and self.planned_shots is None:
+            try:
+                self.planned_shots = plan_from_objects(self.learning_topic, outline_data["sections"], self.style)
+            except ValueError as exc:
+                print(f"⚠️ Compact plan needs a full storyboard: {exc}")
+            if self.planned_shots:
+                self.plan_source = "compact"
+        if self.planned_shots and len(self.planned_shots["sections"]) != len(outline_data["sections"]):
+            # With no requested count, the number of supported actions determines the cut.
+            outline_data = dict(outline_data, sections=self.planned_shots["sections"])
         self.outline = TeachingOutline(
             topic=outline_data["topic"],
             target_audience=outline_data["target_audience"],
@@ -196,7 +241,7 @@ class TeachingVideoAgent:
         storyboard_file = self.output_dir / "storyboard.json"
         enhanced_storyboard_file = self.output_dir / "storyboard_with_assets.json"
 
-        if enhanced_storyboard_file.exists():
+        if self.use_assets and enhanced_storyboard_file.exists():
             print("📂 Found enhanced storyboard, loading...")
             with open(enhanced_storyboard_file, "r", encoding="utf-8") as f:
                 self.enhanced_storyboard = json.load(f)
@@ -208,6 +253,9 @@ class TeachingVideoAgent:
                 self.enhanced_storyboard = self._enhance_storyboard_with_assets(storyboard_data)
             else:
                 self.enhanced_storyboard = storyboard_data
+        elif self.planned_shots:
+            self.enhanced_storyboard = self.planned_shots
+            storyboard_file.write_text(json.dumps(self.planned_shots, ensure_ascii=False, indent=2), encoding="utf-8")
         else:
             print("🎬 Generating storyboard...")
             refer_img_path = (
@@ -219,7 +267,11 @@ class TeachingVideoAgent:
             prompt2 = get_prompt2_storyboard(
                 outline=json.dumps(self.outline.__dict__, ensure_ascii=False, indent=2),
                 reference_image_path=refer_img_path,
+                style=self.style,
+                brief=self.learning_topic,
             )
+            if self.directed_only:
+                prompt2 += "\nOnly built-in visuals are available. Never use custom. Do not output code."
 
             for attempt in range(1, self.max_regenerate_tries + 1):
                 api_func = self._request_api_and_track_tokens
@@ -240,7 +292,10 @@ class TeachingVideoAgent:
 
                 try:
                     json_str = extract_json_from_markdown(content)
-                    storyboard_data = json.loads(json_str)
+                    storyboard_data = check_storyboard(
+                        read_json(json_str), len(self.outline.sections), self.learning_topic,
+                        offline=self.directed_only, style=self.style
+                    )
 
                     # Save original storyboard
                     with open(storyboard_file, "w", encoding="utf-8") as f:
@@ -253,19 +308,26 @@ class TeachingVideoAgent:
                         self.enhanced_storyboard = storyboard_data
                     break
 
-                except json.JSONDecodeError:
-                    print(f"⚠️ Storyboard format invalid on attempt {attempt}, retrying...")
+                except ValueError as exc:
+                    prompt2 += f"\nYour previous JSON was rejected: {exc}. Return a complete corrected JSON object."
+                    print(f"⚠️ Invalid storyboard on attempt {attempt}: {exc}")
                     if attempt == self.max_regenerate_tries:
-                        raise ValueError("Storyboard format invalid multiple times, check prompt or API response")
+                        raise ValueError(f"Storyboard failed after {attempt} attempt(s): {exc}") from exc
 
-        # Parse into Section objects (using enhanced storyboard)
+        return self.load_sections(self.enhanced_storyboard)
+
+    def load_sections(self, document):
+        check_storyboard(document, len(self.outline.sections) if self.outline else None,
+                         self.learning_topic if not self.cfg.storyboard_path else None,
+                         offline=self.directed_only, style=self.style)
         self.sections = []
-        for section_data in self.enhanced_storyboard["sections"]:
+        for section_data in document["sections"]:
             section = Section(
                 id=section_data["id"],
                 title=section_data["title"],
                 lecture_lines=section_data.get("lecture_lines", []),
-                animations=section_data["animations"],
+                animations=section_data.get("animations", []),
+                visual=section_data.get("visual"),
             )
             self.sections.append(section)
 
@@ -297,6 +359,16 @@ class TeachingVideoAgent:
         """Generate Manim code for a single section"""
         code_file = self.output_dir / f"{section.id}.py"
 
+        if not feedback_improvements:
+            code = directed_code(section, self.style)
+            if code is not None:
+                self.section_codes[section.id] = code
+                code_file.write_text(code, encoding="utf-8")
+                return code
+
+        if self.directed_only:
+            raise ValueError(f"{section.id} requires a supported visual. Custom code generation is disabled")
+
         if attempt == 1 and code_file.exists() and not feedback_improvements:
             print(f"📂 Found existing code for {section.id}, reading...")
             with open(code_file, "r", encoding="utf-8") as f:
@@ -308,12 +380,14 @@ class TeachingVideoAgent:
         if attempt > 1:
             regenerate_note = get_regenerate_note(attempt, MAX_REGENERATE_TRIES=self.max_regenerate_tries)
 
-        # Add MLLM feedback and improvement suggestions
+        # Apply exact grid edits locally. Other feedback needs a real revision.
         if feedback_improvements:
             current_code = self.section_codes.get(section.id, "")
             try:
                 modifier = GridCodeModifier(current_code)
                 modified_code = modifier.parse_feedback_and_modify(feedback_improvements)
+                if modified_code == current_code:
+                    raise ValueError("No matching grid edit")
                 with open(code_file, "w", encoding="utf-8") as f:
                     f.write(modified_code)
 
@@ -322,11 +396,12 @@ class TeachingVideoAgent:
             except Exception as e:
                 print(f"⚠️ GridCodeModifier failed, falling back to original code: {e}")
                 code_gen_prompt = get_feedback_improve_code(
-                    feedback=get_feedback_list_prefix(feedback_improvements), code=current_code
+                    feedback=get_feedback_list_prefix(feedback_improvements),
+                    code=current_code[current_code.rfind("class Section"):],
                 )
 
         else:
-            code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class)
+            code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class, style=self.style)
 
         response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
         if response is None:
@@ -346,7 +421,8 @@ class TeachingVideoAgent:
             code = code.split("```")[1].strip()
 
         # Replace base class
-        code = replace_base_class(code, base_class)
+        scene_base = base_class.replace("promo = False", f"promo = {self.style == 'promo'}")
+        code = replace_base_class(code, scene_base)
 
         # Ensure manim imports exist (GLM sometimes omits them)
         if "from manim import" not in code:
@@ -358,7 +434,7 @@ class TeachingVideoAgent:
         self.section_codes[section.id] = code
         return code
 
-    def debug_and_fix_code(self, section_id: str, max_fix_attempts: int = 3) -> bool:
+    def debug_and_fix_code(self, section_id: str, max_fix_attempts: int = 3, directed=False) -> bool:
         """Enhanced debug and fix code method"""
         if section_id not in self.section_codes:
             return False
@@ -369,26 +445,61 @@ class TeachingVideoAgent:
             try:
                 scene_name = f"{section_id.title().replace('_', '')}Scene"
                 code_file = f"{section_id}.py"
+                if not directed:
+                    scene_base = base_class.replace("promo = False", f"promo = {self.style == 'promo'}")
+                    checked = checked_scene_source(self.section_codes[section_id], scene_name, scene_base)
+                    self.section_codes[section_id] = checked
+                    (self.output_dir / code_file).write_text(checked, encoding="utf-8")
                 quality = os.environ.get("C2V_QUALITY", "ql")
                 quality_flag = "-qh" if quality == "qh" else "-ql"
                 quality_dir = "1080p60" if quality == "qh" else "480p15"
                 render_timeout = 900 if quality == "qh" else 180
-                cmd = ["manim", quality_flag, str(code_file), scene_name]
+                # Manim creates text cache directories non-atomically. Isolate workers and SVG writes.
+                media_dir = Path("media") / section_id
+                cached = self.output_dir / media_dir / "videos" / section_id / quality_dir / f"{scene_name}.mp4"
+                manifest = cached.with_suffix(".qa.json")
+                qa_version = file_digest(Path(__file__).parent / "fvtools" / "review.py")
+                signature = hashlib.sha256((qa_version + self.section_codes[section_id]).encode()).hexdigest()
+                if directed and cached.is_file() and manifest.is_file():
+                    try:
+                        saved = json.loads(manifest.read_text(encoding="utf-8"))
+                        if (saved["source"] == signature and saved["video"] == file_digest(cached)
+                                and not saved["motion"]["findings"]):
+                            self.section_videos[section_id] = str(cached)
+                            self.shot_checks[section_id] = dict(saved["motion"], reused=True)
+                            print(f"📂 Reusing checked {quality_dir} render for {section_id}")
+                            return True
+                    except (KeyError, TypeError, ValueError):
+                        pass
+                # Reuse only whole verified sections. Partial cache hits skip frame-level layout checks.
+                cmd = [sys.executable, "-m", "manim", quality_flag, "--disable_caching", "--media_dir", str(media_dir),
+                       str(code_file), scene_name]
 
                 result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=render_timeout)
 
                 if result.returncode == 0:
                     video_patterns = [
-                        self.output_dir / "media" / "videos" / f"{code_file.replace('.py', '')}" / quality_dir / f"{scene_name}.mp4",
-                        self.output_dir / "media" / "videos" / quality_dir / f"{scene_name}.mp4",
+                        self.output_dir / media_dir / "videos" / section_id / quality_dir / f"{scene_name}.mp4",
+                        self.output_dir / media_dir / "videos" / quality_dir / f"{scene_name}.mp4",
                     ]
 
                     for video_path in video_patterns:
                         if video_path.exists():
+                            motion = inspect_motion(video_path, generated=True)
+                            if motion["findings"]:
+                                result.stderr = "Visible render defects: " + ", ".join(motion["findings"])
+                                break
                             self.section_videos[section_id] = str(video_path)
+                            self.shot_checks[section_id] = dict(motion, reused=False)
+                            if directed and video_path == cached:
+                                manifest.write_text(json.dumps({"source": signature, "video": file_digest(cached),
+                                                                "motion": motion}), encoding="utf-8")
                             print(f"✅ {self.learning_topic} {section_id} finished")
                             return True
 
+                if directed or not self.API:
+                    print(f"❌ {section_id} failed visual checks or render: {result.stderr[-600:]}")
+                    return False
                 current_code = self.section_codes[section_id]
                 fixed_code = self.scope_refine_fixer.fix_code_smart(section_id, current_code, result.stderr, self.output_dir)
 
@@ -412,16 +523,21 @@ class TeachingVideoAgent:
         print(f"🤖 {self.learning_topic} Using MLLM to analyze video ({round_number}/{self.feedback_rounds}): {section.id}")
 
         current_code = self.section_codes[section.id]
-        positions = self.extractor.extract_grid_positions(current_code)
-        position_table = self.extractor.generate_position_table(positions)
-        analysis_prompt = get_prompt4_layout_feedback(section=section, position_table=position_table)
+        if (section.visual or {}).get("kind", "custom") != "custom":
+            position_table = json.dumps(section.visual, ensure_ascii=False)
+        else:
+            positions = self.extractor.extract_grid_positions(current_code)
+            position_table = self.extractor.generate_position_table(positions)
+        analysis_prompt = get_prompt4_layout_feedback(section=section, position_table=position_table, style=self.style)
 
         def _parse_layout(feedback_content):
             has_layout_issues, suggested_improvements = False, []
             try:
                 data = json.loads(feedback_content)
                 lay = data.get("layout", {})
-                has_layout_issues = bool(lay.get("has_issues", False))
+                if not isinstance(lay.get("has_issues"), bool):
+                    raise ValueError("Missing visual verdict")
+                has_layout_issues = lay["has_issues"]
                 for it in lay.get("improvements", []) or []:
                     if isinstance(it, dict):
                         prob = str(it.get("problem", "")).strip()
@@ -441,10 +557,12 @@ class TeachingVideoAgent:
                     for sol in re.findall(r"Solution\s*:\s*(.+)", feedback_content, flags=re.IGNORECASE):
                         suggested_improvements.append(f"[LAYOUT] Problem: ; Solution: {sol.strip()}")
 
-            return has_layout_issues, suggested_improvements
+                if not suggested_improvements:
+                    raise ValueError("Visual review did not return a verdict")
+            return has_layout_issues or bool(suggested_improvements), suggested_improvements
 
         try:
-            response = request_glm_video_img(prompt=analysis_prompt, video_path=video_path, image_path=self.GRID_IMG_PATH)
+            response = request_glm_video_img(prompt=analysis_prompt, video_path=video_path)
             feedback_content = extract_answer_from_response(response)
             has_layout_issues, suggested_improvements = _parse_layout(feedback_content)
             feedback = VideoFeedback(
@@ -473,44 +591,38 @@ class TeachingVideoAgent:
             print(f"✅ {self.learning_topic} {section.id} no optimization needed")
             return True
 
-        # === Step 1: back up original code ===
-        original_code_content = self.section_codes[section.id]
-
-        for attempt in range(self.max_feedback_gen_code_tries):
-            print(
-                f"🎯 {self.learning_topic} MLLM feedback optimization {section.id} code, attempt {attempt + 1}/{self.max_feedback_gen_code_tries}"
-            )
-
-            # === Step 2: back up original code and apply improvements ===
-            if attempt > 0:
-                self.section_codes[section.id] = original_code_content
-
-            # === Step 3: re-generate code with feedback ===
-            self.generate_section_code(
-                section=section, attempt=attempt + 1, feedback_improvements=feedback.suggested_improvements
-            )
-            success = self.debug_and_fix_code(section.id, max_fix_attempts=self.max_mllm_fix_bugs_tries)
-            if success:
-                optimized_output_dir = self.output_dir / "optimized_videos"
-                optimized_output_dir.mkdir(exist_ok=True)
-                optimized_video_path = optimized_output_dir / f"{section.id}_optimized.mp4"
-
-                if section.id in self.section_videos:
-                    original_video_path = Path(self.section_videos[section.id])
-                    if original_video_path.exists():
-                        original_video_path.rename(optimized_video_path)
-                        self.section_videos[section.id] = str(optimized_video_path)
-                        print(f"✨ {self.learning_topic} {section.id} optimized video saved: {optimized_video_path}")
+        sid = section.id
+        original = self.section_codes[sid]
+        directed = (section.visual or {}).get("kind", "custom") != "custom"
+        source = self.output_dir / f"{sid}.py"
+        video = Path(self.section_videos[sid])
+        with tempfile.TemporaryDirectory(dir=self.output_dir) as tmp:
+            backup = Path(tmp) / "original.mp4"
+            shutil.copy2(video, backup)
+            for attempt in range(1, self.max_feedback_gen_code_tries + 1):
+                accepted = False
+                try:
+                    if directed:
+                        prompt = get_feedback_revise_labels(section, feedback.suggested_improvements)
+                        raw = self._request_api_and_track_tokens(prompt, max_tokens=600)
+                        edit = json.loads(extract_answer_from_response(raw))
+                        revised = apply_copy_edit(section, edit)
+                        code = self.generate_section_code(revised)
                     else:
-                        print(f"⚠️ {self.learning_topic} {section.id} original video file not found: {original_video_path}")
-                else:
-                    print(f"⚠️ {self.learning_topic} {section.id} no optimized video path found")
-                return True
-            else:
-                print(
-                    f"❌ {self.learning_topic} {section.id} MLLM optimization failed, attempt {attempt + 1}/{self.max_feedback_gen_code_tries}"
-                )
-
+                        code = self.generate_section_code(section, attempt, feedback.suggested_improvements)
+                    if not code or code == original:
+                        break
+                    if self.debug_and_fix_code(sid, max_fix_attempts=self.max_mllm_fix_bugs_tries, directed=directed):
+                        if directed:
+                            section.title, section.visual = revised.title, revised.visual
+                        accepted = True
+                        return True
+                finally:
+                    if not accepted:
+                        self.section_codes[sid] = original
+                        self.section_videos[sid] = str(video)
+                        source.write_text(original, encoding="utf-8")
+                        shutil.copy2(backup, video)
         return False
 
     def generate_codes(self) -> Dict[str, str]:
@@ -538,12 +650,13 @@ class TeachingVideoAgent:
 
         try:
             success = False
-            for regenerate_attempt in range(self.max_regenerate_tries):
+            directed = (section.visual or {}).get("kind", "custom") != "custom"
+            for regenerate_attempt in range(1 if directed else self.max_regenerate_tries):
                 # print(f"🎯 Processing {section_id} (regenerate attempt {regenerate_attempt + 1}/{self.max_regenerate_tries})")
                 try:
                     if regenerate_attempt > 0:
                         self.generate_section_code(section, attempt=regenerate_attempt + 1)
-                    success = self.debug_and_fix_code(section_id, max_fix_attempts=self.max_fix_bug_tries)
+                    success = self.debug_and_fix_code(section_id, max_fix_attempts=self.max_fix_bug_tries, directed=directed)
                     if success:
                         break
                     else:
@@ -555,52 +668,45 @@ class TeachingVideoAgent:
                 print(f"❌{self.learning_topic} {section_id} all failed, skipping section")
                 return False
 
-            # MLLM feedback
             if self.use_feedback:
-                try:
-                    for round in range(self.feedback_rounds):
-                        current_video = self.section_videos.get(section_id)
-                        if not current_video:
-                            print(f"❌ {self.learning_topic} {section_id} no video available for MLLM feedback")
-                            return success
-                        try:
-                            feedback = self.get_mllm_feedback(section, current_video, round_number=round + 1)
-
-                            optimization_success = self.optimize_with_feedback(section, feedback)
-                            if optimization_success:
-                                pass
-                            else:
-                                print(
-                                    f"⚠️ {self.learning_topic} {section_id} round {round+1} MLLM feedback optimization failed, using current version"
-                                )
-                        except Exception as e:
-                            print(
-                                f"⚠️ {self.learning_topic} {section_id} round {round+1} MLLM feedback processing exception: {str(e)}"
-                            )
-                            continue
-
-                except Exception as e:
-                    print(f"⚠️ {self.learning_topic} {section_id} MLLM feedback processing exception: {str(e)}")
-
+                for round_number in range(1, self.feedback_rounds + 1):
+                    try:
+                        feedback = self.get_mllm_feedback(section, self.section_videos[section_id], round_number)
+                        if (feedback.raw_response or "").startswith("Error:"):
+                            self.review_status[section_id] = "unavailable"
+                            break
+                        if not feedback.has_issues:
+                            self.review_status[section_id] = "clear"
+                            break
+                        self.review_status[section_id] = "needs_review"
+                        if not feedback.suggested_improvements or not self.optimize_with_feedback(section, feedback):
+                            break
+                        self.review_status[section_id] = "revised_unconfirmed"
+                    except Exception as exc:
+                        print(f"⚠️ {section_id} visual review unavailable: {exc}")
+                        self.review_status[section_id] = "unavailable"
+                        break
             return success
 
         except Exception as e:
             print(f"❌ {self.learning_topic} {section_id} render process exception: {str(e)}")
             return False
 
-    def render_section_worker(self, section_data) -> Tuple[str, bool, Optional[str]]:
+    def render_section_worker(self, section_data):
         section_id = "unknown"
         try:
             section, agent_class, kwargs = section_data
             section_id = section.id
             agent = agent_class(**kwargs)
+            if section.id in self.section_codes:
+                agent.section_codes[section.id] = self.section_codes[section.id]
             success = agent.render_section(section)
             video_path = agent.section_videos.get(section.id) if success else None
-            return section_id, success, video_path
+            return section_id, success, video_path, agent.review_status, section, agent.shot_checks
 
         except Exception as e:
             print(f"❌ {self.learning_topic} {section_id} render process exception: {str(e)}")
-            return section_id, False, None
+            return section_id, False, None, {}, None, {}
 
     def render_all_sections(self, max_workers: int = 6) -> Dict[str, str]:
         print(f"🎥 Start parallel rendering of all section videos (up to {max_workers} processes)...")
@@ -637,7 +743,12 @@ class TeachingVideoAgent:
                 for future in as_completed(future_to_section):
                     section_id = future_to_section[future]
                     try:
-                        sid, success, video_path = future.result(timeout=300)
+                        sid, success, video_path, review_status, revised, checks = future.result(timeout=300)
+                        self.shot_checks.update(checks)
+                        self.review_status.update(review_status)
+                        if success and revised and revised.visual:
+                            target = next(s for s in self.sections if s.id == sid)
+                            target.title, target.visual = revised.title, revised.visual
 
                         if success and video_path:
                             results[sid] = video_path
@@ -655,10 +766,10 @@ class TeachingVideoAgent:
             print(f"❌ Critical error in parallel rendering process: {str(e)}")
 
         # 更新结果并输出统计信息
-        self.section_videos.update(results)
+        self.section_videos = results
 
         total_sections = len(self.sections)
-        print(f"\n📊 Rendering Statistics:")
+        print("\n📊 Rendering Statistics:")
         print(f"   Total Sections: {total_sections}")
         print(f"   Success Rate: {successful_count/total_sections*100:.1f}%" if total_sections > 0 else "   Success Rate: 0%")
 
@@ -684,18 +795,24 @@ class TeachingVideoAgent:
 
         output_path = self.output_dir / output_filename
 
-        print(f"🔗 Start merging section videos...")
+        expected_ids = [section.id for section in self.sections]
+        missing = [sid for sid in expected_ids
+                   if sid not in self.section_videos or not Path(self.section_videos[sid]).is_file()]
+        if not expected_ids or missing:
+            raise ValueError(f"Cannot merge an incomplete storyboard. Missing sections: {missing}")
+
+        print("🔗 Start merging section videos...")
 
         video_list_file = self.output_dir / "video_list.txt"
         with open(video_list_file, "w", encoding="utf-8") as f:
-            for section_id in sorted(self.section_videos.keys()):
+            for section_id in expected_ids:
                 video_path = self.section_videos[section_id].replace(f"{self.output_dir}/", "")
                 f.write(f"file '{video_path}'\n")
 
         # ffmpeg
         try:
             result = subprocess.run(
-                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(video_list_file), "-c", "copy", str(output_path)],
+                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(video_list_file), "-c", "copy", "-movflags", "+faststart", str(output_path)],
                 capture_output=True,
                 text=True,
             )
@@ -707,7 +824,7 @@ class TeachingVideoAgent:
                 print("⚠️ concat -c copy failed, retrying with re-encode")
                 retry = subprocess.run(
                     ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(video_list_file),
-                     "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", str(output_path)],
+                     "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output_path)],
                     capture_output=True,
                     text=True,
                 )
@@ -722,17 +839,64 @@ class TeachingVideoAgent:
     def GENERATE_VIDEO(self) -> str:
         """Generate complete video with MLLM feedback optimization"""
         try:
-            self.generate_outline()
-            self.generate_storyboard()
+            if self.offline:
+                if self.cfg.local_brief:
+                    check_brief(self.learning_topic)
+                    data = plan_from_objects(self.learning_topic, [], self.style)
+                    if not data:
+                        raise ValueError("No supported local shot. Name an action or labeled measurements, "
+                                         "or provide --storyboard examples/variety.json")
+                    self.plan_source = "local_brief"
+                else:
+                    source = Path(self.cfg.storyboard_path)
+                    data = local_document(json.loads(source.read_text(encoding="utf-8")))
+                    self.plan_source = "local"
+                data["style"] = self.style
+                self.load_sections(data)
+                (self.output_dir / "storyboard.json").write_text(
+                    json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            else:
+                self.generate_outline()
+                self.generate_storyboard()
+            if self.cfg.plan_only:
+                path = self.output_dir / "storyboard.json"
+                print(f"Validated {len(self.sections)} shots: {path}")
+                return str(path)
+
             self.generate_codes()
             self.render_all_sections()
-            final_video = self.merge_videos()
-            if final_video:
-                print(f"🎉 Video generated success: {final_video}")
-                return final_video
-            else:
-                print(f"❌{self.learning_topic}  failed")
-                return None
+            if len(self.section_videos) != len(self.sections):
+                missing = [s.id for s in self.sections if s.id not in self.section_videos]
+                raise ValueError(f"Sections need attention: {missing}. Previous export preserved")
+
+            with tempfile.TemporaryDirectory(dir=self.output_dir) as scratch:
+                merged = self.merge_videos(Path(scratch).resolve() / "candidate.mp4")
+                if not merged:
+                    raise ValueError("Could not assemble the rendered sections")
+                report = review(merged)
+                if report["verdict"] != "PASS":
+                    raise ValueError(f"Review failed: {report['findings']}")
+                hd = os.environ.get("C2V_QUALITY", "ql") == "qh"
+                if hd and (report["video"]["size"] != "1920x1080" or report["motion"]["fps"] != 60):
+                    raise ValueError("Expected a 1080p60 output")
+                name = topic_to_safe_name(self.learning_topic)
+                final_video = self.output_dir / (f"{name}.mp4" if hd else f"{name}.preview.mp4")
+                report.update(path=str(final_video), sections=[s.id for s in self.sections],
+                              style=self.style, planner=self.plan_source,
+                              shot_checks=self.shot_checks)
+                report["visual_review"] = self.review_status if self.use_feedback else "not_requested"
+                for sid, status in self.review_status.items():
+                    if status != "clear":
+                        report["findings"].append(f"WARN {sid} visual review: {status}")
+                board = {"style": self.style, "sections": [vars(s) for s in self.sections]}
+                suffix = "" if hd else ".preview"
+                for filename, content in [("rendered_storyboard", board), ("review", report)]:
+                    tmp = Path(scratch) / f"{filename}{suffix}.json"
+                    tmp.write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding="utf-8")
+                    tmp.replace(self.output_dir / tmp.name)
+                Path(merged).replace(final_video)
+            print(f"🎉 Video generated success: {final_video}")
+            return str(final_video)
         except Exception as e:
             print(f"❌ Video generation failed: {e}")
             return None
@@ -753,7 +917,8 @@ def process_knowledge_point(idx, kp, folder_path: Path, cfg: RunConfig):
     duration_minutes = (time.time() - start_time) / 60
     total_tokens = agent.token_usage["total_tokens"]
 
-    print(f"✅ Knowledge topic '{kp}' processed. Cost Time: {duration_minutes:.2f} minutes, Tokens used: {total_tokens}")
+    status = "✅ Completed" if video_path else "❌ Failed"
+    print(f"{status} {kp!r} in {duration_minutes:.2f} min. Tokens: {total_tokens}")
     return kp, video_path, duration_minutes, total_tokens
 
 
@@ -811,8 +976,8 @@ def run_Code2Video(
     successful_runs = [r for r in all_results if r[1] is not None]
     total_runs = len(all_results)
     if not successful_runs:
-        print("\nAll knowledge points failed, cannot calculate average.")
-        return
+        print("\nNo output. Correct the reported problem and run again.")
+        return False
 
     total_duration = sum(r[2] for r in successful_runs)
     total_tokens_consumed = sum(r[3] for r in successful_runs)
@@ -824,6 +989,7 @@ def run_Code2Video(
     print(f"   Average duration [min]: {total_duration/num_successful:.2f} minutes/knowledge point")
     print(f"   Average token consumption: {total_tokens_consumed/num_successful:,.0f} tokens/knowledge point")
     print("=" * 50)
+    return num_successful == len(knowledge_points)
 
 
 def get_api_and_output(API_name):
@@ -876,42 +1042,62 @@ def build_and_parse_args():
     parser.add_argument("--no_parallel", action="store_false", dest="parallel")
     parser.add_argument("--parallel_group_num", type=int, default=3)
     parser.add_argument("--max_concepts", type=int, help="Limit # concepts for a quick run, -1 for all", default=-1)
-    parser.add_argument("--knowledge_point", type=str, help="if knowledge_file not given, can ignore", default=None)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--knowledge_point", type=str, help="Generate a video from a topic with a model")
 
+    parser.add_argument("--preview", action="store_true", help="Use 480p15 without replacing the HD export")
+    parser.add_argument("--plan-only", action="store_true", help="Validate or generate the storyboard and stop before rendering")
+    parser.add_argument("--directed-only", action="store_true", help="Limit the model to built-in visual forms, never generate Python")
+    source.add_argument("--storyboard", type=Path, help="Render reviewed visual JSON locally with no API calls")
+    source.add_argument("--local", help="Render an explicit short brief locally with no model or code generation")
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = build_and_parse_args()
+    if args.preview:
+        os.environ["C2V_QUALITY"] = "ql"
+    if os.environ.get("C2V_QUALITY", "ql") not in ("ql", "qh"):
+        raise ValueError("C2V_QUALITY must be ql or qh")
 
     api, folder_name = get_api_and_output(args.API)
     folder = Path(__file__).resolve().parent / "CASES" / f"{args.folder_prefix}_{folder_name}"
 
-    _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
-    with _CFG_PATH.open("r", encoding="utf-8") as _f:
-        _CFG = json.load(_f)
-    iconfinder_cfg = _CFG.get("iconfinder", {})
-    args.iconfinder_api_key = iconfinder_cfg.get("api_key")
-    if args.iconfinder_api_key:
-        print(f"Iconfinder API Key: {args.iconfinder_api_key}")
-    else:
-        print("WARNING: Iconfinder API key not found in config file. Using default (None).")
-
-    if args.knowledge_point:
+    style = None
+    if args.storyboard or args.local is not None:
+        args.use_feedback = args.use_assets = False
+        api = None
+        folder = folder.with_name(f"{args.folder_prefix}_LOCAL")
+        if args.storyboard:
+            try:
+                local_plan = local_document(json.loads(args.storyboard.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"{args.storyboard}: {exc}") from exc
+            if os.environ.get("C2V_STYLE", "auto").strip().lower() == "auto":
+                style = local_plan.get("style")
+            knowledge_points = [args.storyboard.stem]
+        else:
+            knowledge_points = [args.local]
+    elif args.knowledge_point:
         print(f"🔄 Single knowledge point mode: {args.knowledge_point}")
         knowledge_points = [args.knowledge_point]
         args.parallel_group_num = 1
     elif args.knowledge_file:
         with open(Path(__file__).resolve().parent / "json_files" / args.knowledge_file, "r", encoding="utf-8") as f:
             knowledge_points = json.load(f)
-            if args.max_concepts is not None:
+            if args.max_concepts > 0:
                 knowledge_points = knowledge_points[: args.max_concepts]
     else:
         raise ValueError("Must provide --knowledge_point | --knowledge_file")
 
     cfg = RunConfig(
         api=api,
-        iconfinder_api_key=args.iconfinder_api_key,
+        style=style,
+        storyboard_path=str(args.storyboard.resolve()) if args.storyboard else None,
+        local_brief=args.local is not None,
+        directed_only=args.directed_only,
+        plan_only=args.plan_only,
+        iconfinder_api_key=args.iconfinder_api_key or cfg("iconfinder", "api_key", ""),
         use_feedback=args.use_feedback,
         use_assets=args.use_assets,
         max_code_token_length=args.max_code_token_length,
@@ -922,7 +1108,7 @@ if __name__ == "__main__":
         feedback_rounds=args.feedback_rounds,
     )
 
-    run_Code2Video(
+    success = run_Code2Video(
         knowledge_points,
         folder,
         parallel=args.parallel,
@@ -930,3 +1116,5 @@ if __name__ == "__main__":
         max_workers=get_optimal_workers(),
         cfg=cfg,
     )
+    if not success:
+        raise SystemExit(1)

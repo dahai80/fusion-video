@@ -1,51 +1,95 @@
-
 # fusion-video
 
-**Fusion's video generation engine, forked from [showlab/Code2Video](https://github.com/showlab/Code2Video) (MIT).**
-It produces the [Fusion](https://github.com/dahai80) promo/tutorial video series by generating and rendering Manim scenes with LLM agents.
+Fusion's generation engine for animated explainers and product demonstrations, based on [showlab/Code2Video](https://github.com/showlab/Code2Video) and Manim Community 0.19. [中文快速上手](README.zh-CN.md)
 
-Upstream basis: Code2Video (Planner / Coder / Critic agents over Manim Community v0.19).
+## Start with a local preview
+
+Install Python 3.12, FFmpeg (including ffprobe), and the system dependencies for Manim, Cairo and Pango. For Chinese labels, install PingFang SC, Noto Sans CJK SC or an equivalent supported CJK font. Run these commands from the repository root.
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r src/requirements.txt
+sh src/run_glm_fusion.sh --local "Show a request from phone to gateway to server." --preview
+```
+
+The local path renders supported actions without an API key, model calls, downloaded icons or model-written Python. Use `--local` with a short, explicit English or Chinese brief. For exact control, start from a storyboard such as [a transfer](examples/cache.json), [a comparison](examples/compare.json), [a product demo](examples/remote-promo.json) or [trends, shares and a feedback loop](examples/variety.json).
+
+```sh
+sh src/run_glm_fusion.sh --local "Compare latency. Baseline 180 ms, Optimized 96 ms. Example data." --preview
+sh src/run_glm_fusion.sh --local "反馈闭环：采集 → 评估 → 训练 → 部署 → 采集。" --preview
+sh src/run_glm_fusion.sh --local "展示时延趋势：一月 28 ms，二月 21 ms，三月 24 ms。示例数据。" --plan-only
+```
+
+Local planning recognizes specific actions, named measurements, layers and ordered processes. It does not interpret arbitrary prose. If the action is unclear, supply a board or use a model. Review the selected labels, units and order with `--plan-only` before a long render.
+
+| Task | Command |
+| --- | --- |
+| Validate a board without rendering | `sh src/run_glm_fusion.sh --plan-only --storyboard examples/compare.json` |
+| Preview at 480p15 | `sh src/run_glm_fusion.sh --preview --storyboard examples/compare.json` |
+| Export at 1080p60 | `sh src/run_glm_fusion.sh --storyboard examples/compare.json` |
+| Render saved, trusted scene code at 1080p60 | `sh src/render_final.sh src/CASES/FUSION_LOCAL/0-compare--explainer` |
+
+Edit a shot and rerun the same command. Unchanged directed shots reuse their checked video if the source, quality, review code and video digest still match. Previews use `*.preview.mp4` and separate reports. A failed render or an incomplete sequence leaves the previous merged movie in place.
+
+## Generate from a brief
+
+Set `GLM_API_KEY`, `CLAUDE_BASE_URL` and `CLAUDE_MODEL` in the environment for your OpenAI-compatible endpoint. Verify the endpoint before sending a brief. The Fusion shell defaults to its configured GLM endpoint. Keep credentials out of files in the repository.
+
+```sh
+sh src/run_glm_fusion.sh --preview --directed-only --knowledge_point "Compare latency. Baseline 180 ms, Optimized 96 ms. Example data."
+sh src/run_glm_fusion.sh --plan-only --knowledge_point "Show a request going from phone to gateway to server."
+```
+
+`C2V_STYLE=auto` detects promotional briefs in Chinese and English. Override it with `explainer` or `promo`, or specify `style` in a local board. Both treatments keep the original sky-blue background (`#e0f2fe`). Promo shots prioritize product actions and use shorter holds. `C2V_QUALITY=ql` and `qh` select preview and HD quality. The Fusion wrapper defaults to HD.
+
+The compact planner asks for titles, named objects and actions. Explicit measurements, route order and layer names in the brief take precedence. Other topics use the full storyboard planner. For smaller models, use `--directed-only` to restrict both fresh and cached boards to built-in shots. The renderer handles spacing, device artwork, timing and charts. A rejected shot can be corrected through a storyboard.
+
+Without that flag, the model path also supports custom Manim scenes. This executes generated Python. Use trusted inputs and an isolated execution environment. The layout checks do not provide a sandbox. Both `--local` and `--storyboard` always disable custom scenes.
+
+The HD wrapper enables vision feedback. Use `--no_feedback` for a text-only model. `--preview` skips vision feedback by default. Use `--use_feedback` to request it. A vision review sends sampled frames to the configured endpoint. IconFinder requires separate settings and is off by default.
+
+## Write a storyboard
+
+Save a JSON array, or wrap it in an object with `style` and `sections`. IDs default to `section_1`, `section_2` and so on, in order. The full form puts the visual fields inside `visual` and can include `lecture_lines` and `animations`. Narration cues stay off screen.
+
+```json
+[
+  {"title":"Fetch the file","kind":"route","labels":["Phone","Gateway","Server"]},
+  {"title":"Size on the wire","kind":"compare","labels":["Original","Packed"],"values":[1.5,0.6],"unit":"MB","illustrative":true}
+]
+```
+
+| Kind | Fields | What the renderer controls |
+| --- | --- | --- |
+| `route` | 2–4 `labels` in travel order, optional `payload` of `data`, `image`, `screen` or `touch` | Device illustrations, travel path, arrival and return direction. Use `reverse: true` for right-to-left travel. |
+| `compare` | 2–4 `labels`, matching nonnegative `values`, one `unit`, optional `illustrative` | Two horizontal bars with a signed gap where space allows, or three to four columns on a shared zero and one linear scale. Changes in percentages use percentage points. |
+| `trend` | 3–6 ordered labels and values, one unit | Filled area with equal spacing between consecutive categories, a zero baseline and direct value labels. Use a custom time axis for uneven intervals. |
+| `share` | 2–5 distinct labels, values totaling exactly 100, `unit: "%"` | Proportional ring segments with a matching legend. Use `compare` for independent rates. Missing shares are never inferred. |
+| `cycle` | 3–4 distinct labels in rotational order | A signal visits each stage and returns to the first. Do not repeat the first label in JSON. |
+| `layers` | 2–4 `labels`, top to bottom | Projected surfaces, aligned callouts and bottom-up assembly. |
+| `focus` | One `icon`, one short `detail`, optional `payload: "image"` | A close-up of a specific action. For example, choose `phone`, `screen`, `code`, `chip`, `disk`, `flash`, `database` or `document`. The [subject catalog](src/fvtools/subjects.py) lists supported names. |
+| `squares` | `legs` with two positive right-triangle leg lengths | True exterior squares and an area equation. |
+
+All charts accept `illustrative: true` to mark example data. All-zero comparisons and trends display the shared zero without creating visible positive bars. Named measurements stay paired with their source labels where the brief explicitly links them.
+
+## Inspect the output
+
+Look in `src/CASES/FUSION_LOCAL/` or `src/CASES/FUSION_GLM/` under `<index>-<topic>--<style>/`. The output includes a normalized storyboard, standalone section code, per-section clips, the merged movie and a review report. The HD re-render script writes `final_hd/full_hd.mp4` and a separate review. The generated animation is silent unless audio is added in a separate finishing step.
+
+- `rendered_storyboard.json` records the accepted shots. A board containing only directed shots can be replayed through `--storyboard`.
+- `review.json` reports video properties, per-shot checks, reuse, decode issues, empty or static runs, freezes and separate vision status. `PASS` refers to automated checks. Inspect `visual_review` for unavailable or unconfirmed feedback.
+- If a shot fails, use its ID and diagnostic to shorten the label, separate the subjects, correct the unit, or divide a crowded sequence into more shots. A local board must supply its own facts. A generated chart checks values against the brief, with no implicit unit conversion.
+- Layout checks cover reserved regions, measured typography and the bounds of visible Manim text at every animation update and hold. Separate pixel samples check the background and filled area away from the heading. Occlusion by arbitrary shapes, text baked into images and semantic errors can still escape detection. Inspect the final cut for timing and factual accuracy.
 
 ## Changes vs upstream
 
-- **Provider**: `glm` API entry — any OpenAI-compatible chat endpoint drives Planner/Coder via `run_glm_fusion.sh` (env: `GLM_API_KEY`, `CLAUDE_BASE_URL`, `CLAUDE_MODEL`). No hardcoded `claude-4-opus`.
-- **Critic on GLM vision**: `request_glm_video_img()` samples frames from the rendered video with ffmpeg and sends them as images to a vision-capable OpenAI-compatible endpoint, replacing the Gemini-only video upload path.
-- **Richer stage-3 prompt**: modern accent palette, mandatory entrance/highlight animation variety, animated charts for metrics, continuous motion; still grid-positioned and 2D-only.
-- **Robustness**: manim import auto-prepend, `ProcessPoolExecutor` spawn-safe API injection, `.venv`/CASES gitignored.
-- Upstream IconFinder asset stage left intact but optional (`--use_assets`).
-
-## Quick start
-
-```bash
-python3.12 -m venv .venv && .venv/bin/pip install -r src/requirements.txt
-cd src
-GLM_API_KEY=<key> sh run_glm_fusion.sh --knowledge_point "Your topic here"
-```
-
-Output: `src/CASES/<prefix>_<model>/<topic>/…mp4` (sections + merged full video).
-
-### Video styles
-
-Two director treatments are built in (select via `C2V_STYLE`, rules in `prompts/stage3.py`):
-
-- `explainer` (default) — premium tech-explainer energy (3Blue1Brown / Apple keynote): rich labeled diagrams, pseudo-3D layered cards, animated charts.
-- `promo` — short brand-film energy distilled from [Cinetic Studio](https://github.com/Leonxlnx/cinetic) craft rules: kinetic typography, graphic wipe/occlusion transitions, max 2 focal elements, first-2-seconds hook, clean still ending.
-
-Both share the same director rules (readable windows, cut-the-repeat, one visual rule per section, end-on-a-still).
-
-```bash
-C2V_STYLE=promo GLM_API_KEY=<key> sh run_glm_fusion.sh --knowledge_point "Your topic here"
-```
-
-### 1080p re-render without LLM calls
-
-```bash
-sh render_final.sh <topic-dir-name-under-CASES/FUSION_GLM>
-```
+- The Fusion entry point supports an OpenAI-compatible provider, optional vision feedback and optional assets. Compact plans can use the [visual library](prompts/shots.py) without a code-generation call. Custom scenes retain the Planner, Coder and Critic path.
+- Directed shots use measured full-frame layouts, safe title and label regions, a shared visual vocabulary and a consistent background. Geometry and data are kept outside the text-only correction pass.
+- Concurrent sections isolate Manim caches. Exports require all sections in storyboard order and a passing media check. Topic paths retain Unicode and separate treatments.
 
 ### fvtools: deterministic QA, foley, kinetic helpers, canvas titles
 
-`src/fvtools/` adds the tooling layer (no LLM involved, all deterministic):
+`src/fvtools/` adds the tooling layer (no LLM involved, all deterministic). Run the following modules from `src/` with the virtual environment activated.
 
 - **`fvtools.review`** — delivery QA: stream properties, decode errors,
   dead-air detection (frozen frames), scene cuts, loudness (LUFS / true
@@ -61,7 +105,7 @@ sh render_final.sh <topic-dir-name-under-CASES/FUSION_GLM>
   `shadow_card()`, `count_up()` — generated code calls these instead of
   hand-rolling motion, so promo-style kinetic typography renders reliably.
 - **`fvtools.canvas_title`** — skia-based motion title renderer
-  (intro/outro stingers, letter assembly + underline sweep), piped to
+  (intro/outro stingers, type rise and underline sweep), piped to
   ffmpeg with no temp files.
   `python -m fvtools.canvas_title "FUSION" "Local-first AI" -o title.mp4`
 - **`fvtools.canvas_scene`** — skia segment renderer for lower thirds,
@@ -75,7 +119,7 @@ sh render_final.sh <topic-dir-name-under-CASES/FUSION_GLM>
 Agent skill: [`skills/fusion-video`](skills/fusion-video/SKILL.md)
 packages the whole pipeline as an installable coding-agent skill.
 
-Tests: `python -m pytest tests/test_fvtools.py`.
+From the repository root, run `.venv/bin/python -m pip install pytest` and `.venv/bin/python -m pytest -q tests`. The suite includes real low-resolution Manim renders, FFmpeg and pixel-level assertions. It makes no model calls.
 
 ## License
 

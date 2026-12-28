@@ -1,49 +1,47 @@
-def get_prompt1_outline(knowledge_point, duration=5, reference_image_path=None):
-    base_prompt = f""" 
-    As an outstanding instructional design expert, design a logically clear, step-by-step, example-driven teaching outline.
+from .direction import brief_rules, direction, treatment
 
-    Knowledge Point: {knowledge_point}
-    """
 
-    # Add reference image guidance
-    if reference_image_path:
-        base_prompt += f"""
+def get_prompt1_outline(knowledge_point, duration=None, reference_image_path=None, style=None):
+    style = style or treatment(knowledge_point)
+    length = "2-4 short beats" if style == "promo" else "3-5 concise visual beats"
+    if duration:
+        length = f"about {duration} minutes"
+    ref = "Use the supplied reference for the main visual relationship." if reference_image_path else ""
+    return f"""Plan a film for the following brief:
+{knowledge_point}
 
-    ## Reference Image Available
-    A reference image has been provided that relates to this knowledge point.
+{direction(style)}
+{ref}
+Default only if no length or count is specified: {length}. Each section needs a
+distinct visible event. Name the event in a short title, describe what happens to the
+subject, and carry the same example forward. Keep supplied numbers and units verbatim.
+Preserve the exact order and direction of each operation in the brief. When two observations
+are given without a causal link, keep them separate and leave the cause unknown.
+{brief_rules(knowledge_point)}
+No section numbers in titles. IDs must be section_1, section_2, ... in order.
+Return JSON only, following this structure:
+{{"topic":"...", "target_audience":"...", "sections":[
+  {{"id":"section_1", "title":"...", "content":"...", "example":"..."}}
+]}}"""
 
-    ### How to Use the Reference Image for Outline Design:
-    - Examine the key concepts, diagrams, and visual elements shown in the image
-    - Identify which aspects of the knowledge point are emphasized or highlighted in the image
-    - Design key section that can effectively utilize the visual concepts from the image
-    - Prioritize sections that can benefit from the visual elements demonstrated in the image
-    """
 
-    base_prompt += f"""
+def get_prompt_beats(brief):
+    import re
 
-    MUST output the teaching outline in JSON format as follows:
-    {{
-        "topic": "Topic Name",
-        "target_audience": "Target Audience (e.g., high school students, university students, etc.)",
-        "sections": [
-            {{
-                "id": "section_1",
-                "title": "Section Title",
-                "content": "Description of the section content",
-                "example": "XXX"
-            }},
-            ...
-        ]
-    }}
+    from .direction import requested_count
 
-    Requirements:
-    1. The total duration should be fixed at around {duration} minutes.
-    2. The sections should be arranged in a progressive and logical order.
-    3. Emphasize key concepts and critical knowledge points.
-    4. When presenting mathematical concepts, prefer representations that integrate graphical elements to enhance comprehension.
-    5. The outline should be suitable for animation and visual presentation.
-    6. For complex math or physics concepts, introduce prerequisite knowledge in advance for smoother transitions.
-    7. In leading or application sections, examples can include animals, characters, or devices.
-    """
-
-    return base_prompt
+    count = requested_count(brief)
+    if re.search(r"[\u4e00-\u9fff]", brief) and not re.search(r"英文|英语|in English", brief, re.IGNORECASE):
+        return f"""将下面的内容按原意和原顺序拆为{count or "2至4"}个镜头。只输出JSON数组，每个镜头有三个字段：
+"title"：这一镜发生了什么，不超过12个汉字。
+"objects"：这一镜的关键物件名称数组，按出现顺序，使用原文的2到4个短名词。
+"action"：用一句中文说明物件如何变化。不得添加原文没有的数字、原因或结论。
+原文：{brief}
+请直接输出{count or "2至4"}个镜头的JSON数组，中文。"""
+    return f"""Split the following brief into {count or "2 to 4"} shots in the original order.
+Return only a JSON array. Each object has three fields:
+"title": a short action title.
+"objects": an array of 2 to 4 short nouns from the brief in order of appearance.
+"action": describe the change in one sentence. Do not add numbers or claims.
+Brief: {brief}
+Return only the array of {count or "2 to 4"} shots."""

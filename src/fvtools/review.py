@@ -61,13 +61,16 @@ def dead_air(path, min_lufs_check=False):
     spans, start = [], None
     for ln in r.stderr.splitlines():
         if "freeze_start" in ln:
-            m = re.search(r"t:([0-9.]+)", ln)
+            m = re.search(r"freeze_start:\s*([0-9.]+)", ln)
             start = float(m.group(1)) if m else None
         elif "freeze_duration" in ln and start is not None:
-            m = re.search(r"t:([0-9.]+)", ln)
+            m = re.search(r"freeze_duration:\s*([0-9.]+)", ln)
             if m:
                 spans.append((round(start, 2), round(start + float(m.group(1)), 2)))
             start = None
+    if start is not None:
+        end = float(probe(path)["format"]["duration"])
+        spans.append((round(start, 2), round(end, 2)))
     return spans
 
 
@@ -82,6 +85,62 @@ def loudness(path):
     return {"lufs": float(d["input_i"]), "true_peak": float(d["input_tp"])}
 
 
+def inspect_motion(path, generated=False):
+    import cv2
+    import numpy as np
+
+    # Measure decoded frames, not just cut points. Keep intentional reading holds.
+    cap = cv2.VideoCapture(str(path))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    previous = None
+    frames = changes = blank = longest = end = 0
+    filled = wrong_bg = sampled = 0
+    kernel = np.ones((4, 4), np.uint8)
+    try:
+        if not cap.isOpened() or not fps > 0:
+            raise ValueError(f"Could not measure frames for {path}")
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            sample = cv2.resize(frame, (192, 108), interpolation=cv2.INTER_AREA)
+            frames += 1
+            if generated and (frames-1) % max(1, round(fps/6)) == 0:
+                # Ignore the heading and subtitle lane. Remove narrow strokes before measuring
+                # subject coverage, so moving a single line cannot pass as a full illustration.
+                diff = cv2.absdiff(sample, (254, 242, 224, 0)).max(axis=2)
+                body = (diff[24:94, 8:184] > 28).astype(np.uint8)
+                solid = cv2.morphologyEx(body, cv2.MORPH_OPEN, kernel)
+                filled += int(solid.mean() >= 0.012)
+                wrong_bg += int(np.median(diff[[2, 2, -2, -2], [2, -2, 2, -2]]) > 12)
+                sampled += 1
+            if previous is not None:
+                delta = cv2.absdiff(sample, previous)
+                changes += int(np.count_nonzero(delta > 14) > delta.size * 0.001)
+            previous = sample
+            blank = blank + 1 if max(cv2.meanStdDev(sample)[1].flat) < 2.5 else 0
+            if blank > longest:
+                longest, end = blank, frames
+    finally:
+        cap.release()
+    findings = []
+    if not frames:
+        findings.append("FAIL no decoded video frames")
+    if longest / fps >= 0.35:
+        findings.append(f"FAIL empty frame run from {(end-longest)/fps:.2f}s to {end/fps:.2f}s")
+    if frames / fps >= 2 and not changes:
+        findings.append("FAIL static scene: no visible state change")
+    report = {"frames": frames, "fps": round(fps, 3), "changed_pairs": changes,
+              "longest_empty_s": round(longest/fps, 3), "findings": findings}
+    if sampled:
+        report.update(subject_frames=filled, sampled_frames=sampled, off_palette_frames=wrong_bg)
+        if filled / sampled < 0.2:
+            findings.append("FAIL sparse drawing: add a filled, detailed subject instead of bare strokes")
+        if wrong_bg / sampled > 0.1:
+            findings.append("FAIL expected sky-blue background #e0f2fe")
+    return report
+
+
 def review(path, min_lufs=DEFAULT_MIN_LUFS, max_lufs=DEFAULT_MAX_LUFS):
     info = probe(path)
     v = next((s for s in info["streams"] if s["codec_type"] == "video"), {})
@@ -91,7 +150,8 @@ def review(path, min_lufs=DEFAULT_MIN_LUFS, max_lufs=DEFAULT_MAX_LUFS):
     cut_ts = cuts(path)
     loud = loudness(path) if a else None
 
-    findings = []
+    motion = inspect_motion(path)
+    findings = motion["findings"].copy()
     if v.get("height", 0) < 1080:
         findings.append(f"WARN resolution {v.get('width')}x{v.get('height')} below 1080p")
     if errs:
@@ -111,6 +171,7 @@ def review(path, min_lufs=DEFAULT_MIN_LUFS, max_lufs=DEFAULT_MAX_LUFS):
         "duration": float(info["format"].get("duration", 0)),
         "video": {"codec": v.get("codec_name"), "size": f"{v.get('width')}x{v.get('height')}"},
         "has_audio": a is not None,
+        "motion": motion,
         "decode_errors": errs,
         "dead_air": frozen,
         "cuts": cut_ts,

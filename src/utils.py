@@ -1,4 +1,6 @@
+import ast
 import os
+import hashlib
 import subprocess
 from typing import List
 from manim import *
@@ -88,6 +90,40 @@ def monitor_system_resources():
         return False
 
 
+def checked_scene_source(code, scene_name, teaching_scene):
+    # Preserve the layout checks when a code-generation or repair pass rewrites the class.
+    # This is an interface check. Free-form Python still requires a trusted execution environment.
+    tree = ast.parse(code)
+    scenes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == scene_name]
+    if len(scenes) != 1:
+        raise ValueError(f"Expected one {scene_name}(TeachingScene) class")
+    scene = scenes[0]
+    if len(scene.bases) != 1 or not isinstance(scene.bases[0], ast.Name) or scene.bases[0].id != "TeachingScene":
+        raise ValueError(f"{scene_name} must inherit TeachingScene")
+    methods = {n.name: n for n in scene.body if isinstance(n, ast.FunctionDef)}
+    reserved = {
+        "setup_layout", "update_to_time", "update_mobjects", "tear_down", "check_visible_text",
+        "check_artwork", "check_frame", "play", "wait", "reserve", "bounds", "intersects",
+    }
+    if reserved.intersection(methods):
+        raise ValueError("The scene must preserve the built-in layout and playback methods")
+    if "construct" not in methods:
+        raise ValueError("Begin construct with self.setup_layout(title, lines)")
+    lifecycle = sorted(
+        (n.lineno, n.col_offset, n.func.attr)
+        for n in ast.walk(methods["construct"])
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+        and isinstance(n.func.value, ast.Name) and n.func.value.id == "self"
+        and n.func.attr in {"setup_layout", "play", "wait"}
+    )
+    if not lifecycle or lifecycle[0][2] != "setup_layout":
+        raise ValueError("Begin construct with self.setup_layout(title, lines) before playback")
+    code = replace_base_class(code, teaching_scene)
+    if "from manim import *" not in code:
+        code = "from manim import *\n" + code
+    return code
+
+
 def replace_base_class(code: str, new_class_def: str) -> str:
     lines = code.splitlines(keepends=True)
     class_start = None
@@ -174,16 +210,18 @@ def stitch_videos(video_files: List[str], output_path: str = "final_output.mp4")
 
 
 def topic_to_safe_name(knowledge_point):
-    # Allowed: alphanumeric Spaces _ - { } [ ] . , + & ' =
-    SAFE_PATTERN = r"[^A-Za-z0-9 _\-\{\}\[\]\+&=\u03C0]"
-    safe_name = re.sub(SAFE_PATTERN, "", knowledge_point)
-    # Replace consecutive spaces with a single underscore
-    safe_name = re.sub(r"\s+", "_", safe_name.strip())
-    return safe_name
+    # Bound both file and directory names in bytes. Keep non-Latin topics distinct.
+    name = re.sub(r"\s+", "_", knowledge_point.strip())
+    safe = re.sub(r"[^\w\-{}\[\]+&=]", "", name)
+    if not safe or safe != name or len(safe.encode()) > 160:
+        suffix = hashlib.sha256(knowledge_point.encode()).hexdigest()[:12]
+        stem = safe.encode()[:144].decode("utf-8", errors="ignore").rstrip("-_")
+        return f"{stem or 'topic'}-{suffix}"
+    return safe
 
 
 def get_output_dir(idx, knowledge_point, base_dir, get_safe_name=False):
-    safe_name = topic_to_safe_name(knowledge_point)[:100].rstrip("-_")  # avoid File name too long
+    safe_name = topic_to_safe_name(knowledge_point)
     # Prefix with idx-
     folder_name = f"{idx}-{safe_name}"
     if get_safe_name:
@@ -194,13 +232,17 @@ def get_output_dir(idx, knowledge_point, base_dir, get_safe_name=False):
 
 def eva_video_list(knowledge_points, base_dir):
 
+    from prompts.direction import treatment
+
     video_list = []
     for idx, kp in enumerate(knowledge_points):
         folder, safe_name = get_output_dir(idx, kp, base_dir, get_safe_name=True)
 
         # mp4 filename must be safe, the same
         mp4_name = f"{safe_name}.mp4"
-        mp4_path = folder / mp4_name
+        current = folder.with_name(f"{folder.name}--{treatment(kp)}")
+        candidates = (current / mp4_name, current / f"{safe_name}.preview.mp4", folder / mp4_name)
+        mp4_path = next((path for path in candidates if path.is_file()), folder / mp4_name)
         video_list.append({"path": str(mp4_path), "knowledge_point": kp})
     return video_list
 

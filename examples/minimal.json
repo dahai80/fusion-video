@@ -1,0 +1,4 @@
+[
+  {"title":"Open a document","kind":"focus","icon":"phone","detail":"Choose the file on your phone"},
+  {"title":"Store a copy","kind":"route","labels":["Phone","Gateway","Cloud"]}
+]

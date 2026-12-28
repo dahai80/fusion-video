@@ -1,0 +1,5 @@
+[
+  {"title":"Weekly latency","kind":"trend","labels":["Week 1","Week 2","Week 3","Week 4"],"values":[120,91,106,73],"unit":"ms","illustrative":true},
+  {"title":"Request sources","kind":"share","labels":["Mobile","Desktop","Tablet"],"values":[45,35,20],"unit":"%","illustrative":true},
+  {"title":"Feedback loop","kind":"cycle","labels":["Collect","Review","Train","Deploy"]}
+]

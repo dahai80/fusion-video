@@ -1,3 +1,55 @@
+# Fusion Video
+
+用一句话或一份 JSON 分镜生成讲解动画、数据对比和产品演示。讲原理时跟随对象，比较数据时共用零点和尺度，宣传片把镜头给到产品动作。默认保留天蓝色背景 `#e0f2fe`。
+
+## 先在本地预览
+
+安装 Python 3.12、FFmpeg 和 ffprobe，以及 Manim 需要的 Cairo、Pango 等系统依赖。中文字体可用苹方或 Noto Sans CJK SC。在仓库根目录执行以下命令。
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r src/requirements.txt
+sh src/run_glm_fusion.sh --preview --local "数据从手机经过网关传到数据库。"
+sh src/run_glm_fusion.sh --preview --local "展示反馈闭环：采集 → 评估 → 训练 → 部署 → 采集。"
+```
+
+`--local` 直接识别明确的对象、动作和测量值，无需密钥。复杂内容可以编辑[示例分镜](examples/variety.json)，再用 `--storyboard` 渲染。两种本地入口都不会调用模型或执行模型生成的代码。
+
+| 要做的事 | 从仓库根目录运行 |
+| --- | --- |
+| 只检查分镜 | `sh src/run_glm_fusion.sh --plan-only --storyboard examples/compare.json` |
+| 看 480p15 预览 | `sh src/run_glm_fusion.sh --preview --storyboard examples/remote-promo.json` |
+| 导出 1080p60 | `sh src/run_glm_fusion.sh --storyboard examples/remote-promo.json` |
+
+## 按内容选镜
+
+| 内容 | 分镜类型 | 输入要点 |
+| --- | --- | --- |
+| 图片转存、请求传递 | [`route`](examples/cache.json) | 按传递顺序列出 2–4 站，图片用 `payload: "image"` |
+| 性能对比 | [`compare`](examples/compare.json) | 2–4 组名称、数值和同一个单位。两项用横条，三到四项用竖柱 |
+| 分期走势 | [`trend`](examples/variety.json) | 按顺序给出 3–6 个等间距的时期和数值 |
+| 整体构成 | [`share`](examples/variety.json) | 2–5 个百分比，合计须为 100%。独立的成功率用 `compare` |
+| 反馈闭环 | [`cycle`](examples/variety.json) | 3–4 个不同阶段，末尾自动回到起点 |
+| 分层架构 | `layers` | 从上到下列出 2–4 层 |
+| 产品操作 | [`focus`](examples/remote-promo.json) | 指定对象 `icon` 和动作短句 `detail` |
+| 勾股定理 | `squares` | 用 `legs` 指定两条直角边的长度 |
+
+示例数据应标记 `illustrative: true`。只改一镜后重新运行，未变且通过校验的镜头会复用。预览和高清成片分开保存，缺镜或校验失败时保留上一版成片。
+
+## 接入小模型
+
+先确认服务地址，再设置 `CLAUDE_BASE_URL`、`CLAUDE_MODEL` 和 `GLM_API_KEY`。兼容 OpenAI 的文本模型可直接用下面的方式试跑。
+
+```sh
+sh src/run_glm_fusion.sh --preview --directed-only --knowledge_point "示例数据，对比两次耗时，优化前 480 ms，优化后 320 ms。"
+```
+
+`--directed-only` 限制模型只使用内置分镜。程序负责排版、绘图和动作。去掉此选项后可生成自定义 Python，请在可信隔离环境中运行。高清模式默认向配置的服务发送抽样帧进行视觉复核，纯文本模型可加 `--no_feedback`。
+
+本地结果在 `src/CASES/FUSION_LOCAL/`，模型结果在 `src/CASES/FUSION_GLM/`。查看 `rendered_storyboard.json` 和 `review.json` 了解采用的分镜及检查结果，预览文件名带 `.preview`。自动检查能发现常见的文字重叠、裁切和仅有细线的画面，仍需人工核对事实、动作含义和短暂遮挡。
+
+---
+
 # Code2Video: 通过代码生成视频
 
 <p align="right">
