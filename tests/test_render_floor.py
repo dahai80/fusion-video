@@ -147,3 +147,35 @@ def test_additional_layouts_in_real_frames(tmp_path, visual):
     categories = np.linalg.norm(pixels[:, None, :] - palette, axis=2).argmin(axis=1)
     assert list(categories[[45, 135, 225, 315]]) == [0, 1, 1, 2]
     assert np.allclose(np.bincount(categories), [90, 180, 90], atol=3)
+
+
+@pytest.mark.parametrize(
+    ("visual", "layout"),
+    [
+        ({"kind": "compare", "labels": ["Cold", "Warm", "Cached"], "values": [149, 83, 0], "unit": "ms"}, "tiles"),
+        ({"kind": "share", "labels": ["First", "Other", "Zero"], "values": [99.5, 0.5, 0], "unit": "%"}, "mosaic"),
+        ({"kind": "squares", "legs": [5, 12]}, "dissection"),
+        ({"kind": "route", "labels": ["Phone", "Gateway", "Server"], "payload": "document"}, "relay"),
+        ({"kind": "focus", "icon": "phone", "detail": "Open the photo", "payload": "image"}, "inspect"),
+        (
+            {
+                "kind": "scene",
+                "events": [
+                    {"from": "Gateway", "to": ["Search", "Queue", "Cache", "Database"]},
+                    {"focus": "Cache"},
+                    {"from": ["Search", "Queue", "Cache", "Database"], "to": "Server"},
+                ],
+            },
+            "flow",
+        ),
+        (
+            {"kind": "scene", "events": [{"from": "Warehouse", "to": ["Shop", "Customer"], "payload": "parcel"}]},
+            "relay",
+        ),
+    ],
+)
+def test_alternative_layouts_pass_the_real_renderer(tmp_path, visual, layout):
+    item = {"id": "section_1", "title": "Worked example", "visual": visual, "composition": {"layout": layout}}
+    check_storyboard({"sections": [item]}, offline=True)
+    code = directed_code(Section(lecture_lines=[], animations=[], **item), "explainer")
+    render(tmp_path, code)

@@ -251,9 +251,13 @@ class TeachingScene(Scene):
                            for i, (start, end) in enumerate(zip(points, points[1:]+points[:1]))])
         diagram = VGroup(tri, marker, squares)
         self.place_in_area(diagram, "A1", "F3")
+        # A very slender triangle still needs visible areas. Keep tiny values in the equation.
+        squares.set_fill(opacity=0.26)
+        from decimal import Decimal
+        a, b = Decimal(str(a)), Decimal(str(b))
         values = [a*a, a*a+b*b, b*b]
         def fmt(x):
-            return str(round(x, 5)).removesuffix(".0")
+            return format(x, "f").rstrip("0").rstrip(".") if x % 1 else str(int(x))
         labels = VGroup(*[self.label(fmt(v), 37, square.width*0.78,
                                      self.accent if i==1 else self.ink, True).move_to(square)
                           for i, (v, square) in enumerate(zip(values, squares))])
@@ -266,9 +270,10 @@ class TeachingScene(Scene):
         self.add(tri, marker)
         for i, j in ((0, 0), (2, 2), (1, 4)):
             self.play(DrawBorderThenFill(squares[i]), run_time=0.72)
-            self.play(FadeIn(labels[i]), run_time=0.30)
-            parts = [Indicate(labels[i], color=self.accent, scale_factor=1.08),
-                     FadeIn(equality[j], shift=RIGHT*0.18)]
+            parts = [FadeIn(equality[j], shift=RIGHT*0.18)]
+            if labels[i].height >= 0.22:
+                self.play(FadeIn(labels[i]), run_time=0.30)
+                parts.append(Indicate(labels[i], color=self.accent, scale_factor=1.08))
             if j:
                 parts.append(FadeIn(equality[j-1]))
             self.play(*parts, run_time=0.64)

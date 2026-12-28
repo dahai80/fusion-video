@@ -33,8 +33,15 @@ scene. Repeat a form only for a meaningful comparison or a continuing action.
   click or close between them. Data at rest is a focus shot, not a route. Desktop video
   flows from the computer to the viewer, while input flows in the reverse direction.
   Show the actual path, omit bypassed stations. For a second read or a return, keep
-  following the same payload to its destination. Payload is exactly one of "image"
-  (photo), "screen" (desktop stream), "touch" (input), "data" (everything else).
+  following the same payload to its destination. Use "image" for photos, "document"
+  for files, "parcel" for shipments, "screen" for desktop streams, "touch" for
+  pointer input and "data" for requests or unspecified transfers.
+- scene: compose a sequence of transfers and focus changes. Use this for split paths,
+  shared stations, joins, or returns. Copy all 2–8 object names from the brief. Up to
+  12 events, each with one sender or one receiver and at most four on the other side.
+  Example shape: {{"kind":"scene","events":[{{"from":"A","to":["B","C"]}},
+  {{"focus":"B"}},{{"from":["B","C"],"to":"D"}}]}}. A transfer can include payload.
+  Keep the same name for the same object. Only show parallelism when specified.
 - compare: 2-4 supplied nonnegative quantities with the same unit. Preserve the exact
   label/value pairing and unit from the brief. Never estimate missing values.
   Title: name only the metric or finding. Never repeat the numbers in the title.
@@ -50,12 +57,18 @@ scene. Repeat a form only for a meaningful comparison or a continuing action.
 - layers: a hierarchy or stack, 2-4 named layers from top to bottom. No time sequence.
   Use kind="layers" and an array of labels copied from the brief.
 - focus: a close-up of one identifiable object doing its job. Pick one icon from
-  screen, chip, disk, server, database, gateway, cloud, phone, photo, code, document, network, water, rain. Use one concrete detail.
+  screen, chip, disk, flash, server, database, gateway, cloud, phone, photo, code, document,
+  network, tool, agent, training, inference, attention, water, rain. Use one concrete detail.
   Fields: kind="focus", icon (string), detail (one short phrase). Use phone or screen for
   a touch/click interaction, code for a code change, disk for a storage action. For a
   photo set payload="image". For interactions outside these actions use custom.
 - squares: areas on a right triangle. Supply its two known leg lengths as legs=[a,b].\n- custom: use original Manim choreography for geometry, formulae, algorithms,
   or any idea that needs its own drawing. Shape: {{"kind":"custom"}}.
+
+Describe the facts without positions or drawing code. For structured visuals you may add
+an optional section-level "composition": {{"emphasis":"detail"}} next to "visual".
+Use overview for relationships, sequence for the path, detail for a mechanism, result
+for the outcome. Leave composition out when unsure. The renderer chooses a layout.
 
 Keep the title specific and readable (up to 14 CJK characters or 7 words), labels up to
 7 CJK characters or 3 words. Write 1-3 short spoken lines per scene. Each line gets

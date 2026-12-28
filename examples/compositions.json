@@ -1,0 +1,31 @@
+{
+  "style": "explainer",
+  "sections": [
+    {
+      "title": "One request, two lookups",
+      "kind": "scene",
+      "events": [
+        {"from": "Phone", "to": "Gateway"},
+        {"from": "Gateway", "to": ["Search", "Database"]},
+        {"focus": "Search"},
+        {"from": ["Search", "Database"], "to": "Server"}
+      ]
+    },
+    {
+      "title": "Response time",
+      "kind": "compare",
+      "labels": ["First visit", "Repeat visit", "Cache hit"],
+      "values": [480, 320, 82],
+      "unit": "ms",
+      "illustrative": true
+    },
+    {
+      "title": "Open the photo",
+      "kind": "focus",
+      "icon": "phone",
+      "detail": "Tap the thumbnail to enlarge it",
+      "payload": "image",
+      "composition": {"emphasis": "detail"}
+    }
+  ]
+}

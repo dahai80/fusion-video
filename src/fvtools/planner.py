@@ -3,6 +3,8 @@ import re
 from decimal import Decimal
 from itertools import pairwise
 
+from fvtools.composition import GOALS
+from fvtools.events import normalize_scene, path_spans, payload_for, scene_from_brief
 from fvtools.storyboard import (
     COMPARE,
     CYCLE,
@@ -204,7 +206,10 @@ def _events(brief, zh):
         ):
             labels = list(named.values())
             title = ("从" + labels[0] + "到" + labels[-1]) if zh else f"{labels[0]} to {labels[-1]}"
-            events.append((pos, title, {"kind": "route", "labels": labels, "payload": "image" if image else "data"}))
+            material = payload_for(phrase)
+            if material == "data" and image:
+                material = "image"
+            events.append((pos, title, {"kind": "route", "labels": labels, "payload": material}))
         elif re.search(
             r"写入|读取|读出|返回|留在|运行|执行|编辑|编写|打开|保存|\b(?:read|store|open|edit|run|execute|stay)\b",
             phrase,
@@ -288,7 +293,27 @@ def _subject_actions(brief, zh):
 def plan_from_objects(brief, beats, style):
     zh = bool(re.search(r"[\u4e00-\u9fff]", brief)) and not re.search(r"英文|英语|in English", brief, re.IGNORECASE)
     requested = requested_count(brief)
-    events = _events(brief, zh)
+    # Parse explicit paths in their own sentence. Keep other actions and data in the
+    # original order, without treating a later photo as an earlier request's payload.
+    events, remainder = [], list(brief)
+    for start, end in path_spans(brief):
+        sentence = brief[start:end].strip(" .")
+        if CYCLE.search(sentence):
+            continue
+        scene = scene_from_brief(sentence, zh)
+        if scene:
+            events.append((start, *scene))
+            remainder[start:end] = " " * (end - start)
+    events.extend(_events("".join(remainder), zh))
+    events.sort(key=lambda e: e[0])
+    if (
+        not any(event[2]["kind"] in ("scene", "trend", "share", "compare", "cycle", "squares") for event in events)
+        and beats
+        and all(beat.get("events") for beat in beats)
+        and re.search(r"分支|汇总|分头|分发|合流|分流|并发|\b(?:split|branch|merge|join|in parallel)\b", brief, re.I)
+    ):
+        # A recognized pair of endpoints alone can miss a named split in a prose description.
+        events = []
     if not events:
         events = _subject_actions(brief, zh)
     count = requested or len(events) or len(beats)
@@ -342,6 +367,15 @@ def plan_from_objects(brief, beats, style):
         # For simple named processes the model can supply ordered nouns without any coordinates.
         events = []
         for beat in beats:
+            title = beat["title"]
+            if any(n[0] not in brief for n in NUMBER.finditer(title)):
+                return
+            if len(title) > 48 or (zh and not re.search(r"[\u4e00-\u9fff]", title)):
+                return
+            if beat.get("events"):
+                graph = normalize_scene({"events": beat["events"]}, brief)
+                events.append((0, beat["title"], graph))
+                continue
             labels = beat.get("objects")
             if (
                 not isinstance(labels, list)
@@ -353,11 +387,6 @@ def plan_from_objects(brief, beats, style):
                 subject_for(label) == "node" and re.search(r"画线|白线|文字|字幕|标题|重叠|坐标", label)
                 for label in labels
             ):
-                return
-            title = beat["title"]
-            if any(n[0] not in brief for n in NUMBER.finditer(title)):
-                return
-            if len(title) > 48 or (zh and not re.search(r"[\u4e00-\u9fff]", title)):
                 return
             if CYCLE.search(brief) and 3 <= len(labels) <= 4 and count == 1:
                 events.append((0, title, {"kind": "cycle", "labels": labels}))
@@ -385,4 +414,8 @@ def plan_from_objects(brief, beats, style):
         # generated prose introduces an unsupported number or causal claim.
         cue = visual.get("detail", title)
         sections.append({"id": f"section_{i}", "title": title, "visual": visual, "lecture_lines": [cue]})
+        if len(beats) == count:
+            hint = beats[i - 1].get("composition")
+            if isinstance(hint, dict) and hint.get("emphasis") in tuple(GOALS):
+                sections[-1]["composition"] = {"emphasis": hint["emphasis"]}
     return check_storyboard({"sections": sections}, count, brief, style=style)

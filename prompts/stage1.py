@@ -31,6 +31,20 @@ def get_prompt_beats(brief):
     from .direction import requested_count
 
     count = requested_count(brief)
+    # Ordinary briefs still need only short nouns and an action. Ask for topology
+    # only when reducing a split or join to one ordered list would lose information.
+    branching = re.search(r"分支|汇总|汇聚|合流|分头|分发|分流|并发|\b(?:split|branch|merge|join|in parallel)\b", brief, re.I)
+    if branching and not re.search(r"\d\s*(?:ms|MB|GB|毫秒|%|％)", brief):
+        if re.search(r"[\u4e00-\u9fff]", brief) and not re.search(r"英文|英语|in English", brief, re.I):
+            return f"""按原文的发送和接收关系，写成{count or 1}个镜头的 JSON 数组。
+每镜用 title 写简短标题，events 按原文顺序列动作。只用原文中的对象名，同一对象同名。
+同时分发的写法是 {{"from":"甲","to":["乙","丙"]}}，汇合用 {{"from":["乙","丙"],"to":"丁"}}。
+只保留原文有的动作，不补步骤，不写坐标或代码。只输出 JSON 数组。
+原文：{brief}"""
+        return f"""Return a JSON array of {count or 1} shots. Each shot has a short title and ordered events.
+Use the exact names from the brief. A split is {{"from":"A","to":["B","C"]}}.
+A join is {{"from":["B","C"],"to":"D"}}. Only include stated operations.
+No coordinates or code. Return the array alone. Brief: {brief}"""
     if re.search(r"[\u4e00-\u9fff]", brief) and not re.search(r"英文|英语|in English", brief, re.IGNORECASE):
         return f"""将下面的内容按原意和原顺序拆为{count or "2至4"}个镜头。只输出JSON数组，每个镜头有三个字段：
 "title"：这一镜发生了什么，不超过12个汉字。

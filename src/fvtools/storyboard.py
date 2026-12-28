@@ -4,6 +4,8 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
+from fvtools.composition import check_composition
+from fvtools.events import actors, check_payload, normalize_scene
 from fvtools.subjects import SUBJECTS, subject_for
 from prompts.direction import requested_count
 
@@ -197,6 +199,8 @@ def local_document(doc):
                 "reverse",
                 "illustrative",
                 "legs",
+                "events",
+                "icons",
             }
             item["visual"] = {k: item.pop(k) for k in list(item) if k in fields}
     return check_storyboard(doc, offline=True)
@@ -225,10 +229,12 @@ def _validate(doc, expected, brief, offline, style):
             raise ValueError("visual must be an object")
         kind = visual.get("kind")
         if kind == "custom":
+            if section.get("composition"):
+                raise ValueError("Custom scenes already specify their own layout")
             previous = previous_layout = None
             if offline:
                 raise ValueError(
-                    f"{section['id']}: Offline or directed-only rendering needs {', '.join(LABEL_LIMITS)}, squares or focus"
+                    f"{section['id']}: Offline or directed-only rendering needs {', '.join(LABEL_LIMITS)}, scene, squares or focus"
                 )
             if not section.get("animations"):
                 raise ValueError("custom needs at least one animation instruction")
@@ -263,14 +269,9 @@ def _validate(doc, expected, brief, offline, style):
                 payload = visual.get("payload", "data")
                 if isinstance(payload, str) and re.search(r"\.(png|jpe?g|webp)$", payload, re.IGNORECASE):
                     payload = visual["payload"] = "image"
-                if (
-                    brief
-                    and payload == "image"
-                    and not re.search(r"图|照片|相片|image|photo|picture|png|jpg", brief, re.IGNORECASE)
-                ):
-                    raise ValueError("The brief mentions no image. Use payload data for requests")
-                if payload not in ("image", "data", "screen", "touch"):
-                    raise ValueError("Use route payload image, data, screen or touch, never a filename")
+                check_payload(payload, brief)
+        elif kind == "scene":
+            visual = section["visual"] = normalize_scene(visual, brief)
         elif kind == "squares":
             legs = visual.get("legs")
             if (
@@ -301,8 +302,9 @@ def _validate(doc, expected, brief, offline, style):
             if visual.get("payload", "data") not in ("image", "data"):
                 raise ValueError("focus payload must be image or data")
         else:
-            raise ValueError(f"Unknown visual kind. Choose {', '.join(LABEL_LIMITS)}, focus, squares or custom")
-        signature = json.dumps(visual, sort_keys=True)
+            raise ValueError(f"Unknown visual kind. Choose {', '.join(LABEL_LIMITS)}, scene, focus, squares or custom")
+        check_composition(section.get("composition"), visual)
+        signature = (json.dumps(visual, sort_keys=True), (section.get("composition") or {}).get("layout", "auto"))
         if signature == previous:
             raise ValueError("Two adjacent scenes repeat the same visual. Show the next state instead")
         previous_layout = None
@@ -343,7 +345,12 @@ def directed_code(section, style):
     kind = visual.get("kind", "custom")
     if kind == "custom":
         return None
+    spec = getattr(section, "composition", None) or {}
+    check_composition(spec, visual)
+    layout = spec.get("layout", "auto")
+    method = kind
     arguments = {
+        "scene": ("events",),
         "route": ("labels", "payload", "reverse"),
         "cycle": ("labels",),
         "layers": ("labels",),
@@ -356,10 +363,23 @@ def directed_code(section, style):
         params.append(f"kinds={[subject_for(label) for label in visual['labels']]!r}")
     if kind == "focus":
         params.append(f"title={section.title!r}")
+    if kind == "scene":
+        icons = {label: visual.get("icons", {}).get(label, subject_for(label)) for label in actors(visual["events"])}
+        params.append(f"icons={icons!r}")
     prompts = Path(__file__).resolve().parents[2] / "prompts"
     shots = (prompts / "shots.py").read_text(encoding="utf-8")
     mixin = ""
-    if kind in ("trend", "share", "cycle"):
+    if kind == "scene" or layout in ("flow", "weave", "relay"):
+        shots += "\n" + (prompts / "graph.py").read_text(encoding="utf-8")
+        mixin = "GraphShots, "
+        method = {"route": "path_scene", "cycle": "loop_scene", "scene": "scene"}[kind]
+    elif layout in ("tiles", "mosaic", "ribbon", "strata", "cutaway", "dissection", "balance", "inspect"):
+        shots += "\n" + (prompts / "alternatives.py").read_text(encoding="utf-8")
+        mixin = "VisualOptions, "
+        method = layout
+    elif layout == "columns" and any(visual["values"]):
+        method = "columns"
+    elif kind in ("trend", "share", "cycle"):
         shots += "\n" + (prompts / "figures.py").read_text(encoding="utf-8")
         mixin = "FigureShots, "
     name = section.id.title().replace("_", "") + "Scene"
@@ -375,10 +395,12 @@ def directed_code(section, style):
 
 class {name}({mixin}DirectedShots, TeachingScene):
     promo = {style == "promo"}
+    layout_name = {layout!r}
+    reveal = {spec.get("reveal", "together")!r}
 
     def construct(self):
         self.setup_layout({title!r}, [], show_title={kind != "focus"})
-        self.{kind}({", ".join(params)})
+        self.{method}({", ".join(params)})
 """
 
 

@@ -22,6 +22,20 @@ sh src/run_glm_fusion.sh --local "展示时延趋势：一月 28 ms，二月 21 
 
 Local planning recognizes specific actions, named measurements, layers and ordered processes. It does not interpret arbitrary prose. If the action is unclear, supply a board or use a model. Review the selected labels, units and order with `--plan-only` before a long render.
 
+## Compare different ways to tell the same story
+
+```sh
+sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/compositions.json
+sh src/run_glm_fusion.sh --preview --variations 3 --local "Phone -> Gateway -> [Search, Database] -> Server"
+sh src/run_glm_fusion.sh --preview --variations 3 --local "A parcel moves from the warehouse via a truck to the shop."
+```
+
+Open the printed `index.preview.html` locally with its output directory intact. Pick a shot, play the alternatives together, scrub to the same relative point or compare their final frames. Choose your favorite for each shot. Return trips stay paired. **Save storyboard** exports one combined JSON file for `sh src/run_glm_fusion.sh --storyboard <saved-file.json>`. The replay needs no model.
+
+The default is one recommended cut. The planner weighs the content, label lengths, number of subjects and neighboring layouts. `--variations N` plans the content once, then assembles N distinct cuts without generating Python. Repeated shots can reuse a checked clip. Two independent shots with three layouts each give nine cuts. Pinned layouts, linked trips and all-zero measurements reduce the number available. The command reports the limit if the request exceeds it.
+
+Use `--plan-only` to inspect the choices before rendering. Use `--seed 1` to reproduce an alternative arrangement of the same board. The seed affects composition only. Single seeded runs are separate from the default export. An automatic single shot that fails a layout check can retry another compatible geometry locally. A pinned layout or an explicit set of variations must pass as requested.
+
 | Task | Command |
 | --- | --- |
 | Validate a board without rendering | `sh src/run_glm_fusion.sh --plan-only --storyboard examples/compare.json` |
@@ -42,9 +56,9 @@ sh src/run_glm_fusion.sh --plan-only --knowledge_point "Show a request going fro
 
 `C2V_STYLE=auto` detects promotional briefs in Chinese and English. Override it with `explainer` or `promo`, or specify `style` in a local board. Both treatments keep the original sky-blue background (`#e0f2fe`). Promo shots prioritize product actions and use shorter holds. `C2V_QUALITY=ql` and `qh` select preview and HD quality. The Fusion wrapper defaults to HD.
 
-The compact planner asks for titles, named objects and actions. Explicit measurements, route order and layer names in the brief take precedence. Other topics use the full storyboard planner. For smaller models, use `--directed-only` to restrict both fresh and cached boards to built-in shots. The renderer handles spacing, device artwork, timing and charts. A rejected shot can be corrected through a storyboard.
+The compact planner asks for titles, named objects and actions. For branching paths it can accept ordered events. Explicit measurements, route order and layer names in the brief take precedence. Other topics use the full storyboard planner. Use `--directed-only` to restrict both fresh and cached boards to structured shots. The renderer handles spacing, device artwork, timing and charts. Multiple variations always use this restriction. Vision feedback on multiple takes is advisory so a reviewer cannot change their content independently.
 
-Without that flag, the model path also supports custom Manim scenes. This executes generated Python. Use trusted inputs and an isolated execution environment. The layout checks do not provide a sandbox. Both `--local` and `--storyboard` always disable custom scenes.
+Single-take model runs without that flag also support custom Manim scenes. This executes generated Python. Use trusted inputs and an isolated execution environment. The layout checks do not provide a sandbox. Both `--local` and `--storyboard` always disable custom scenes.
 
 The HD wrapper enables vision feedback. Use `--no_feedback` for a text-only model. `--preview` skips vision feedback by default. Use `--use_feedback` to request it. A vision review sends sampled frames to the configured endpoint. IconFinder requires separate settings and is off by default.
 
@@ -59,16 +73,23 @@ Save a JSON array, or wrap it in an object with `style` and `sections`. IDs defa
 ]
 ```
 
-| Kind | Fields | What the renderer controls |
+Each shot can omit `composition` for automatic direction. Add `"composition":{"emphasis":"detail"}` alongside `visual` to prefer an overview, sequence, detail or result. Use `"composition":{"layout":"columns"}` to pin a compatible geometry. The [example storyboard](examples/compositions.json) combines a split, a focus change, a join, a measurement and a product interaction.
+
+| Kind | Fields | Compatible layouts |
 | --- | --- | --- |
-| `route` | 2–4 `labels` in travel order, optional `payload` of `data`, `image`, `screen` or `touch` | Device illustrations, travel path, arrival and return direction. Use `reverse: true` for right-to-left travel. |
-| `compare` | 2–4 `labels`, matching nonnegative `values`, one `unit`, optional `illustrative` | Two horizontal bars with a signed gap where space allows, or three to four columns on a shared zero and one linear scale. Changes in percentages use percentage points. |
-| `trend` | 3–6 ordered labels and values, one unit | Filled area with equal spacing between consecutive categories, a zero baseline and direct value labels. Use a custom time axis for uneven intervals. |
-| `share` | 2–5 distinct labels, values totaling exactly 100, `unit: "%"` | Proportional ring segments with a matching legend. Use `compare` for independent rates. Missing shares are never inferred. |
-| `cycle` | 3–4 distinct labels in rotational order | A signal visits each stage and returns to the first. Do not repeat the first label in JSON. |
-| `layers` | 2–4 `labels`, top to bottom | Projected surfaces, aligned callouts and bottom-up assembly. |
-| `focus` | One `icon`, one short `detail`, optional `payload: "image"` | A close-up of a specific action. For example, choose `phone`, `screen`, `code`, `chip`, `disk`, `flash`, `database` or `document`. The [subject catalog](src/fvtools/subjects.py) lists supported names. |
-| `squares` | `legs` with two positive right-triangle leg lengths | True exterior squares and an area equation. |
+| `route` | 2–4 `labels` in travel order. Use `reverse: true` for right-to-left travel. | `track`, `weave`, `relay` |
+| `scene` | 1–12 ordered `events` with 2–8 named participants and optional `icons` | `flow`, `weave`, `relay` |
+| `compare` | 2–4 labels, matching nonnegative `values` and one `unit`. All marks use a shared zero and linear scale. | `bars`, `columns`, `tiles` |
+| `trend` | 3–6 ordered, equally spaced labels and values, one unit | `area`, `columns`, `tiles` |
+| `share` | 2–5 distinct labels, values totaling exactly 100, `unit: "%"`. Use `compare` for independent rates. | `ring`, `mosaic`, `ribbon` |
+| `cycle` | 3–4 stages in order. The return to the first is automatic. | `loop`, `flow`, `relay` |
+| `layers` | 2–4 labels, top to bottom | `stack`, `strata`, `cutaway` |
+| `focus` | One `icon`, one short `detail`, optional `payload: "image"` | `closeup`, `hero`, `inspect` |
+| `squares` | `legs` with two positive right-triangle leg lengths | `proof`, `dissection`, `balance` |
+
+A `scene` can combine arbitrary transfers, splits, joins and changes of attention. Repeat names to reuse a station. For example, `{"from":"A","to":["B","C"]}`, `{"focus":"C"}` and `{"from":["B","C"],"to":"D"}` describe three events. Each transfer allows up to four participants on one side and one on the other. Use separate events for many-to-many paths. Set `icons` to a mapping such as `{"A":"gateway","B":"search"}` using the [subject catalog](src/fvtools/subjects.py). The renderer measures the objects and labels before routing the moving payload.
+
+Routes and transfer events accept `data`, `image`, `document`, `parcel`, `screen` or `touch` as their `payload`. With `flow` or `weave`, set `composition.reveal` to `progressive` or `together` to control the entrance of stations.
 
 All charts accept `illustrative: true` to mark example data. All-zero comparisons and trends display the shared zero without creating visible positive bars. Named measurements stay paired with their source labels where the brief explicitly links them.
 
@@ -76,6 +97,7 @@ All charts accept `illustrative: true` to mark example data. All-zero comparison
 
 Look in `src/CASES/FUSION_LOCAL/` or `src/CASES/FUSION_GLM/` under `<index>-<topic>--<style>/`. The output includes a normalized storyboard, standalone section code, per-section clips, the merged movie and a review report. The HD re-render script writes `final_hd/full_hd.mp4` and a separate review. The generated animation is silent unless audio is added in a separate finishing step.
 
+- `composition.json` records the candidate layouts, their scores, preferences and the single selected cut. `selected_storyboard.json` lets you preview the plan. Multi-take plans are under `variations/` in `plans.json`. Reviewed takes have a shared `choices.json` and `index.html`. Preview names include `.preview`.
 - `rendered_storyboard.json` records the accepted shots. A board containing only directed shots can be replayed through `--storyboard`.
 - `review.json` reports video properties, per-shot checks, reuse, decode issues, empty or static runs, freezes and separate vision status. `PASS` refers to automated checks. Inspect `visual_review` for unavailable or unconfirmed feedback.
 - If a shot fails, use its ID and diagnostic to shorten the label, separate the subjects, correct the unit, or divide a crowded sequence into more shots. A local board must supply its own facts. A generated chart checks values against the brief, with no implicit unit conversion.

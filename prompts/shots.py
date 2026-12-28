@@ -133,24 +133,55 @@ class DirectedShots:
                 self.plate(0.65, 0.085, accent).shift(LEFT * 0.47 + DOWN * 0.92),
             )
         if kind == "gateway":
-            shell = self.plate(2.40, 1.48, face, 0.22, ink, 4)
-            links = VGroup(
-                *[
-                    Arrow([-0.82 * d, y, 0], [0.82 * d, y, 0], buff=0, color=color, stroke_width=7, tip_length=0.25)
-                    for d, y, color in ((1, 0.26, accent), (-1, -0.26, ink))
-                ]
-            )
-            return VGroup(shell, links)
+            # Shell, inset port bank and directional marks share a single physical surface.
+            chassis = self.plate(2.70, 1.56, ["#345577", ink], 0.22, ink, 2.3)
+            panel = self.plate(2.49, 1.03, ["#1676D2", "#074E98"], 0.13).shift(UP * 0.17)
+            ports = VGroup()
+            for x in (-0.90, -0.46, -0.02, 0.42):
+                jack = self.plate(0.33, 0.23, ink, 0.026, soft, 1.5)
+                contacts = VGroup(*[self.plate(0.035, 0.076, "#EAB96D", 0.005) for _ in range(4)])
+                contacts.arrange(RIGHT, buff=0.022).shift(UP * 0.042)
+                ports.add(VGroup(jack, contacts).move_to([x, -0.54, 0]))
+            ports.add(Dot([0.96, -0.54, 0], radius=0.076, color="#63E9C3"))
+            links = VGroup()
+            for d, y, color in ((1, 0.38, face), (-1, -0.055, "#9DE6FF")):
+                links.add(
+                    Polygon(
+                        *[
+                            [x * d, y + v, 0]
+                            for x, v in (
+                                (-0.90, 0.068),
+                                (0.48, 0.068),
+                                (0.48, 0.193),
+                                (0.90, 0),
+                                (0.48, -0.193),
+                                (0.48, -0.068),
+                                (-0.90, -0.068),
+                            )
+                        ],
+                        fill_color=color,
+                        fill_opacity=1,
+                        stroke_width=0,
+                    )
+                )
+            return VGroup(chassis, panel, ports, links)
         if kind == "server":
             rows = VGroup()
             for i in range(3):
+                vents = VGroup(*[self.plate(0.072, 0.27, "#96B8D2", 0.025) for _ in range(7)])
+                vents.arrange(RIGHT, buff=0.055).shift(LEFT * 0.62)
+                bay = self.plate(0.65, 0.315, ink, 0.052, "#59738F", 1.5).shift(RIGHT * 0.23)
+                handle = self.plate(0.40, 0.061, soft).move_to(bay)
                 row = VGroup(
-                    self.plate(2.52, 0.60, face, 0.10, ink, 4),
-                    self.plate(1.05, 0.075, ink).shift(LEFT * 0.45),
-                    Dot(RIGHT * 0.93, radius=0.083, color=accent),
+                    self.plate(2.62, 0.63, ["#394F68", ink], 0.10, ink, 2.2),
+                    vents,
+                    bay,
+                    handle,
+                    Dot(RIGHT * 0.79, radius=0.053, color="#89C8FF"),
+                    Dot(RIGHT * 1.02, radius=0.086, color="#62E9C2" if i != 1 else "#81C9FC"),
                 )
                 rows.add(row)
-            return rows.arrange(DOWN, buff=0.13)
+            return rows.arrange(DOWN, buff=0.10)
         if kind == "cloud":
             return VGroup(
                 *[
@@ -188,6 +219,129 @@ class DirectedShots:
                 light = Dot([0.64, y - 0.24, 0], radius=0.065, color=accent)
                 stack.add(VGroup(base, wall, edges, top, light))
             return stack
+        if kind == "parcel":
+            # Folded carton, two visible faces, paper tape and a shipping label.
+            def face_of_box(points, color):
+                return Polygon(
+                    *[[x, y, 0] for x, y in points],
+                    stroke_color=ink,
+                    stroke_width=2.6,
+                    fill_color=color,
+                    fill_opacity=1,
+                )
+
+            front = face_of_box([(-1.20, 0.70), (0.64, 0.70), (0.64, -0.86), (-1.20, -0.86)], "#EBBE81")
+            right = face_of_box([(0.64, 0.70), (1.18, 1.05), (1.18, -0.51), (0.64, -0.86)], "#BD834A")
+            top = face_of_box([(-1.20, 0.70), (-0.66, 1.05), (1.18, 1.05), (0.64, 0.70)], "#FFDA9D")
+            tape = face_of_box(
+                [(-0.48, 0.14), (-0.48, 0.70), (0.06, 1.05), (0.46, 1.05), (-0.08, 0.70), (-0.08, 0.14)], "#FFECC3"
+            )
+            tape.set_stroke(width=0)
+            tag = self.plate(0.75, 0.47, face, 0.035)
+            codes = VGroup(*[self.plate(w, 0.24, ink, 0) for w in (0.05, 0.09, 0.026, 0.045, 0.06, 0.08)])
+            tag = VGroup(tag, codes.arrange(RIGHT, buff=0.04)).move_to([-0.62, -0.41, 0])
+            return VGroup(front, right, top, tape, tag)
+        if kind == "truck":
+            trailer = self.plate(2.12, 1.48, face, 0.09, ink, 3.7).move_to([-0.49, 0.20, 0])
+            cab = Polygon(
+                [0.56, 0.50, 0],
+                [1.19, 0.50, 0],
+                [1.64, -0.13, 0],
+                [1.64, -0.62, 0],
+                [0.56, -0.62, 0],
+                stroke_color=ink,
+                stroke_width=3.7,
+                fill_opacity=1,
+                fill_color=accent,
+            )
+            window = Polygon(
+                [0.73, 0.34, 0],
+                [1.11, 0.34, 0],
+                [1.41, -0.12, 0],
+                [0.73, -0.12, 0],
+                stroke_width=0,
+                fill_color=face,
+                fill_opacity=1,
+            )
+            cargo = self.device("parcel").scale_to_fit_height(0.86).move_to(trailer)
+            axle = self.plate(3.26, 0.18, ink).move_to([0.02, -0.56, 0])
+            wheels = VGroup(
+                *[
+                    VGroup(Dot(radius=0.34, color=ink), Dot(radius=0.15, color=soft)).move_to([x, -0.64, 0])
+                    for x in (-0.98, 1.03)
+                ]
+            )
+            return VGroup(trailer, cab, window, cargo, axle, wheels)
+        if kind == "warehouse":
+            building = Polygon(
+                [-1.46, -1.04, 0],
+                [-1.46, 0.50, 0],
+                [0, 1.20, 0],
+                [1.46, 0.50, 0],
+                [1.46, -1.04, 0],
+                stroke_color=ink,
+                stroke_width=4,
+                fill_color=face,
+                fill_opacity=1,
+            )
+            shutter = self.plate(2.22, 1.37, ink, 0.045).shift(DOWN * 0.35)
+            crates = VGroup(*[self.device("parcel").scale_to_fit_width(0.82) for _ in range(2)])
+            crates.arrange(RIGHT, buff=0.12).shift(DOWN * 0.64)
+            vent = self.plate(0.71, 0.16, accent).shift(UP * 0.59)
+            return VGroup(building, shutter, crates, vent)
+        if kind == "shop":
+            building = self.plate(2.48, 1.96, face, 0.07, ink, 4)
+            canopy = VGroup()
+            for i in range(5):
+                color = accent if i % 2 == 0 else soft
+                canopy.add(VGroup(self.plate(0.56, 0.65, color, 0), Dot(DOWN * 0.30, radius=0.28, color=color)))
+            canopy.arrange(RIGHT, buff=0).shift(UP * 0.82)
+            door = self.plate(0.62, 1.15, ink, 0.05).shift(RIGHT * 0.66 + DOWN * 0.40)
+            knob = Dot([0.51, -0.42, 0], radius=0.042, color=face)
+            pane = self.plate(1.01, 0.83, soft, 0.05, ink, 2.8).shift(LEFT * 0.48 + DOWN * 0.31)
+            return VGroup(building, door, knob, pane, canopy)
+        if kind == "recipient":
+            head = Dot(UP * 0.67, radius=0.56, color=ink)
+            shoulders = self.plate(2.22, 1.38, accent, 0.60).shift(DOWN * 0.71)
+            package = self.device("parcel").scale_to_fit_width(1.45).shift(DOWN * 0.84)
+            hands = VGroup(*[Dot([x, -0.93, 0], radius=0.20, color=ink) for x in (-0.69, 0.69)])
+            return VGroup(head, shoulders, package, hands)
+        if kind == "search":
+            sheet = self.device("document")
+            center = np.array([0.55, -0.26, 0])
+            handle = self.plate(0.25, 0.92, ink).rotate(PI / 4).move_to(center + DR * 0.68)
+            glass = Dot(center, radius=0.62, color=face, stroke_width=7, stroke_color=ink)
+            match = self.plate(0.78, 0.15, accent).move_to(center)
+            return VGroup(sheet, handle, glass, match)
+        if kind == "filter":
+            funnel = Polygon(
+                [-1.28, 0.63, 0],
+                [1.28, 0.63, 0],
+                [0.25, -0.32, 0],
+                [0.25, -0.81, 0],
+                [-0.25, -0.81, 0],
+                [-0.25, -0.32, 0],
+                stroke_width=0,
+                fill_color=ink,
+                fill_opacity=1,
+            )
+            entries = VGroup(
+                *[Dot([i * 0.48, 1.03, 0], radius=0.14, color=accent if i % 2 else self.muted) for i in range(-2, 3)]
+            )
+            return VGroup(funnel, entries, Dot(DOWN * 1.16, radius=0.14, color=accent))
+        if kind == "analytics":
+            chart = self.plate(2.64, 2.03, face, 0.12, ink, 3.5)
+            bars = VGroup(
+                *[
+                    self.plate(0.36, h, accent if i == 3 else ink, 0.024)
+                    for i, h in enumerate((0.56, 1.11, 0.90, 1.47))
+                ]
+            )
+            return VGroup(chart, bars.arrange(RIGHT, aligned_edge=DOWN, buff=0.16))
+        if kind == "queue":
+            container = self.plate(2.76, 1.43, face, 0.18, ink, 3.5)
+            cells = VGroup(*[self.plate(0.47, 0.94, accent if i == 0 else ink) for i in range(4)])
+            return VGroup(container, cells.arrange(RIGHT, buff=0.13))
         if kind == "review":
             sheet = self.device("document")
             p = np.array([0.66, -0.60, 0])
@@ -219,16 +373,32 @@ class DirectedShots:
             base[-1].shift(DOWN * 0.26)
             return VGroup(base, arrow)
         if kind == "document":
-            paper = self.plate(1.86, 2.36, face, 0.13, ink, 3.5)
-            lines = VGroup(
-                *[
-                    self.plate(w, 0.095, accent if i == 0 else self.muted)
-                    for i, w in enumerate((0.95, 1.32, 1.1, 1.25, 0.75))
-                ]
+            paper = Polygon(
+                [-0.94, 1.16, 0],
+                [0.39, 1.16, 0],
+                [0.94, 0.61, 0],
+                [0.94, -1.16, 0],
+                [-0.94, -1.16, 0],
+                fill_color=face,
+                fill_opacity=1,
+                stroke_color=ink,
+                stroke_width=3.2,
             )
-            lines.arrange(DOWN, aligned_edge=LEFT, buff=0.19).shift(UP * 0.14)
-            stamp = self.plate(0.41, 0.22, accent).move_to([0.46, -0.83, 0])
-            return VGroup(paper, lines, stamp)
+            fold = Polygon(
+                [0.39, 1.16, 0],
+                [0.39, 0.61, 0],
+                [0.94, 0.61, 0],
+                fill_color=soft,
+                fill_opacity=1,
+                stroke_color=ink,
+                stroke_width=2,
+            )
+            banner = self.plate(0.83, 0.32, accent, 0.042).move_to([-0.29, 0.76, 0])
+            lines = VGroup(*[self.plate(w, 0.082, self.muted, 0.026) for w in (1.36, 1.11, 1.30, 0.86)])
+            lines.arrange(DOWN, aligned_edge=LEFT, buff=0.16).move_to([-0.03, -0.04, 0])
+            stamp = self.plate(0.48, 0.27, accent, 0.045).move_to([0.44, -0.80, 0])
+            backing = self.plate(1.90, 2.22, accent, 0.12).shift(LEFT * 0.17 + DOWN * 0.30)
+            return VGroup(backing, paper, fold, banner, lines, stamp)
         if kind in ("network", "training", "inference", "attention"):
             net = VGroup()
             nodes = [
@@ -277,6 +447,8 @@ class DirectedShots:
         return module
 
     def packet(self, payload):
+        if payload in ("parcel", "document"):
+            return self.device(payload)
         if payload == "image":
             return self.photo()
         if payload == "screen":
@@ -311,7 +483,8 @@ class DirectedShots:
         for x, label, kind in zip(xs, labels, kinds):
             item = self.device(kind)
             item.scale(cap / max(item.width, item.height)).move_to([x, y, 0])
-            name = self.label(label, 32, 12.1 / n, bold=True, height=0.86, lines=2).move_to([x, -2.30, 0])
+            name_width = min(12.1 / n, 2 * (6.70 - abs(x)))
+            name = self.label(label, 32, name_width, bold=True, height=0.86, lines=2).move_to([x, -2.30, 0])
             stations.append(VGroup(item, name))
         if self.promo and n == 2 and payload in ("screen", "touch"):
             # Use a consistent landscape display for both halves of a remote-control demonstration.
@@ -444,7 +617,7 @@ class DirectedShots:
         # A shared zero and one linear scale, including for zero-valued observations.
         if not any(values):
             return self.zero_readings(labels, unit)
-        if len(labels) >= 3:
+        if len(labels) >= 3 and self.layout_name != "bars":
             return self.columns(labels, values, unit)
         maximum = max(values)
         n = len(labels)
@@ -505,7 +678,7 @@ class DirectedShots:
                 self.play(Create(bracket), FadeIn(ticks), FadeIn(label, shift=UP * 0.09), run_time=0.54)
         self.wait(1.35 if self.promo else 1.85)
 
-    def columns(self, labels, values, unit):
+    def columns(self, labels, values, unit=""):
         n = len(labels)
         pitch, bottom = 12.0 / n, -1.72
         width = pitch * 0.55
@@ -676,7 +849,7 @@ class DirectedShots:
 
     def device_close_up(self, phone, title, caption, code=False, gallery=False):
         # A local vector demonstration: one thumbnail opens into the same image.
-        x, y = 2.96, 0.15 if phone else 0.34
+        x, y = (0.0, -0.22) if self.layout_name == "hero" else (2.96, 0.15 if phone else 0.34)
         center = np.array([x, y, 0])
         r = 0.53 if phone else 0.22
         height = 3.71 if phone else 4.08
@@ -703,6 +876,9 @@ class DirectedShots:
             )
             frame = VGroup(foot, self.plate(2.06, 0.11, edge).shift(DOWN * 2.74), frame)
         frame.shift(center)
+        hero_gallery = self.layout_name == "hero" and gallery and not code
+        if hero_gallery and phone:
+            frame.scale(1.24, about_point=center)
         self.reserve("device", frame)
         # A single working surface, with a consistent target for the tap and the expansion.
         pane = self.plate(5.40, 2.72, "#111D2A", 0.14, "#55677A", 1.5)
@@ -742,14 +918,21 @@ class DirectedShots:
             self.wait(1.1)
             return
         tiles = VGroup()
-        for i in range(6):
+        if hero_gallery:
+            window = VGroup(*[Dot(radius=0.065, color=face) for face in ("#56738C", self.paper, "#56738C")])
+            window.arrange(RIGHT, buff=0.15).move_to(center + DOWN * 1.28)
+        for i in range(3 if hero_gallery else 6):
             if gallery:
-                tile = self.landscape(i).scale_to_fit_width(1.02)
+                width = (2.12 if phone else 1.82) if hero_gallery else 1.02
+                tile = self.landscape(i).scale_to_fit_width(width)
             else:
                 tile = self.device("document").scale_to_fit_height(0.74)
             if i != 1:
                 tile.set_opacity(0.58)
-            tile.move_to(center + np.array([-0.46 + 1.21 * (i % 3), 0.27 - 1.01 * (i // 3), 0]))
+            if hero_gallery:
+                tile.move_to(center + RIGHT * (i - 1) * (width + 0.16))
+            else:
+                tile.move_to(center + np.array([-0.46 + 1.21 * (i % 3), 0.27 - 1.01 * (i // 3), 0]))
             tiles.add(tile)
         selected = tiles[1]
         self.add(frame, window, tiles)
@@ -769,7 +952,8 @@ class DirectedShots:
             run_time=0.38,
         )
         others = VGroup(*[t for t in tiles if t is not selected])
-        enlarged = selected.copy().scale_to_fit_height(2.96 if phone else 3.45).move_to(center)
+        expanded_height = (3.62 if hero_gallery else 2.96) if phone else 3.45
+        enlarged = selected.copy().scale_to_fit_height(expanded_height).move_to(center)
         self.play(
             FadeOut(others),
             FadeOut(window),
@@ -782,7 +966,7 @@ class DirectedShots:
         self.wait(1.40)
 
     def die_close_up(self, title, caption, payload):
-        center = np.array([3.14, 0.0, 0])
+        center = np.array([0.0, -0.33, 0] if self.layout_name == "hero" else [3.14, 0.0, 0])
         # Copper traces terminate at the die, so the travelling highlights have a destination.
         chip = self.plate(4.05, 4.05, ["#6C7C91", "#111A28", "#516173"], 0.25, self.muted, 1.7)
         rim = self.plate(3.87, 3.87, "#101C2C", 0.18)
@@ -802,8 +986,11 @@ class DirectedShots:
             *[self.plate(0.55, 0.54, "#81CAFA", 0.045).set_opacity(0.20) for _ in range(16)]
         ).arrange_in_grid(rows=4, cols=4, buff=0.072)
         hardware = VGroup(tracks, chip, rim, die, die_grid).shift(center)
-        self.add(self.reserve("processor", hardware))
         pulses.shift(center)
+        if self.layout_name == "hero":
+            hardware.scale(0.81, about_point=center)
+            pulses.scale(0.81, about_point=center)
+        self.add(self.reserve("processor", hardware))
         self.play(FadeIn(title, shift=UP * 0.20), run_time=0.42)
         self.play(LaggedStart(*[ShowPassingFlash(t, time_width=0.56) for t in pulses], lag_ratio=0.05), run_time=1.16)
         if payload == "image":
@@ -828,7 +1015,8 @@ class DirectedShots:
                 intensity = (0.92 if row == col else 0.28) if is_grid else (0.23 + ((3 * row + 5 * col) % 7) / 11)
                 color = interpolate_color(ManimColor(self.soft), ManimColor(self.accent), intensity)
                 square.add(self.plate(cell, cell, color, 0.07))
-        square.arrange_in_grid(rows=n, cols=n, buff=0.064).move_to([3.00, -0.04, 0])
+        center = [0, -0.40, 0] if self.layout_name == "hero" else [3.00, -0.04, 0]
+        square.arrange_in_grid(rows=n, cols=n, buff=0.064).move_to(center)
         self.reserve("matrix", square)
         self.add(title)
         if is_grid:
@@ -870,10 +1058,16 @@ class DirectedShots:
         self.wait(1.25)
 
     def focus(self, title, icon, detail, payload="data"):
-        title = self.label(title, 63, 5.15, bold=True, height=2.3, lines=3)
-        caption = self.label(detail, 32, 5.27, color=self.muted, height=1.72, lines=3)
-        copy = VGroup(title, caption).arrange(DOWN, aligned_edge=LEFT, buff=0.36)
-        copy.move_to([-6.16, 0, 0], aligned_edge=LEFT)
+        if self.layout_name == "hero":
+            title = self.label(title, 47, 4.74, bold=True, height=1.01, lines=2)
+            title.move_to([-6.20, 2.85, 0], aligned_edge=LEFT)
+            caption = self.label(detail, 32, 7.10, self.muted, height=1.01, lines=2)
+            caption.move_to([6.20, 2.85, 0], aligned_edge=RIGHT)
+        else:
+            title = self.label(title, 63, 5.15, bold=True, height=2.3, lines=3)
+            caption = self.label(detail, 32, 5.27, color=self.muted, height=1.72, lines=3)
+            copy = VGroup(title, caption).arrange(DOWN, aligned_edge=LEFT, buff=0.36)
+            copy.move_to([-6.16, 0, 0], aligned_edge=LEFT)
         self.reserve("headline", title)
         self.reserve("detail", caption)
         if icon in ("screen", "phone", "code"):
@@ -885,7 +1079,10 @@ class DirectedShots:
         if icon == "chip":
             return self.die_close_up(title, caption, payload)
         product = self.device(icon)
-        product.scale(5.45 / max(product.width, product.height)).move_to([3.32, 0.05, 0])
+        if self.layout_name == "hero":
+            product.scale(min(8.24 / product.width, 4.53 / product.height)).move_to([0, -0.39, 0])
+        else:
+            product.scale(5.45 / max(product.width, product.height)).move_to([3.32, 0.05, 0])
         self.add(self.reserve("product", product, pad=0.23))
         self.play(FadeIn(title, shift=UP * 0.22), product.animate.scale(1.035), run_time=0.67)
         if icon == "flash":

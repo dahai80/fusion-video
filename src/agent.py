@@ -22,6 +22,8 @@ from gpt_request import *
 from prompts import *
 from prompts.direction import treatment
 from prompts.stage1 import get_prompt_beats
+from fvtools.composition import compose, select_layout
+from fvtools.presentations import batch_dir, board, plan_catalog, publish, publish_comparison
 from fvtools.planner import outline_document, plan_from_objects, read_json
 from fvtools.storyboard import apply_copy_edit, check_brief, check_outline, check_storyboard, directed_code, local_document
 from prompts.stage4 import get_feedback_revise_labels
@@ -43,6 +45,7 @@ class Section:
     lecture_lines: List[str]
     animations: List[str]
     visual: Optional[dict] = None
+    composition: Optional[dict] = None
 
 
 @dataclass
@@ -78,6 +81,8 @@ class RunConfig:
     local_brief: bool = False
     directed_only: bool = False
     plan_only: bool = False
+    variations: int = 1
+    seed: int = 0
 
 
 class TeachingVideoAgent:
@@ -97,7 +102,7 @@ class TeachingVideoAgent:
             raise ValueError(f"Unknown treatment: {self.style}")
 
         self.offline = bool(cfg.storyboard_path or cfg.local_brief)
-        self.directed_only = self.offline or cfg.directed_only
+        self.directed_only = self.offline or cfg.directed_only or cfg.variations > 1
         self.use_feedback = cfg.use_feedback and not self.offline
         self.use_assets = cfg.use_assets and not self.offline
         self.API = None if self.offline else cfg.api
@@ -140,6 +145,9 @@ class TeachingVideoAgent:
         self.video_feedbacks = {}
         self.review_status = {}
         self.shot_checks = {}
+        self.layout_fallbacks = {}
+        self.render_errors = {}
+        self.batch_clips = {}
 
         """6. For Efficiency"""
         self.token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -328,6 +336,7 @@ class TeachingVideoAgent:
                 lecture_lines=section_data.get("lecture_lines", []),
                 animations=section_data.get("animations", []),
                 visual=section_data.get("visual"),
+                composition=section_data.get("composition"),
             )
             self.sections.append(section)
 
@@ -460,6 +469,13 @@ class TeachingVideoAgent:
                 manifest = cached.with_suffix(".qa.json")
                 qa_version = file_digest(Path(__file__).parent / "fvtools" / "review.py")
                 signature = hashlib.sha256((qa_version + self.section_codes[section_id]).encode()).hexdigest()
+                if directed and not cached.exists() and (source := self.batch_clips.get(signature)):
+                    # Seed this take from a sibling. The ordinary signature and media checks below
+                    # still run, including when a previous candidate was edited or truncated.
+                    if source.is_file() and source.with_suffix(".qa.json").is_file():
+                        cached.parent.mkdir(exist_ok=True, parents=True)
+                        shutil.copy2(source, cached)
+                        shutil.copy2(source.with_suffix(".qa.json"), manifest)
                 if directed and cached.is_file() and manifest.is_file():
                     try:
                         saved = json.loads(manifest.read_text(encoding="utf-8"))
@@ -498,7 +514,9 @@ class TeachingVideoAgent:
                             return True
 
                 if directed or not self.API:
-                    print(f"❌ {section_id} failed visual checks or render: {result.stderr[-600:]}")
+                    detail = result.stderr[-600:].rsplit("ValueError: ", 1)[-1].strip()
+                    self.render_errors[section_id] = detail
+                    print(f"⚠️ {section_id} rejected candidate: {detail}")
                     return False
                 current_code = self.section_codes[section_id]
                 fixed_code = self.scope_refine_fixer.fix_code_smart(section_id, current_code, result.stderr, self.output_dir)
@@ -664,6 +682,22 @@ class TeachingVideoAgent:
                 except Exception as e:
                     print(f"⚠️ {section_id} attempt {regenerate_attempt + 1} raised exception: {str(e)}")
                     continue
+            if directed and not success:
+                rejected = []
+                for name in self.layout_fallbacks.get(section_id, []):
+                    reason = self.render_errors.get(section_id, "")
+                    if not any(tag in reason for tag in ("Unreadable label", "No clear path", "Off-stage",
+                                                         "Overlapping", "Clipped text", "Visible render defects")):
+                        break
+                    rejected.append({"layout": section.composition["layout"], "reason": " ".join(reason.splitlines())})
+                    print(f"Trying {name} for {section_id} with the same content")
+                    section.composition = select_layout(section, name).composition
+                    self.generate_section_code(section)
+                    self.render_errors.pop(section_id, None)
+                    success = self.debug_and_fix_code(section_id, self.max_fix_bug_tries, directed=True)
+                    if success:
+                        self.shot_checks[section_id]["rejected_layouts"] = rejected
+                        break
             if not success:
                 print(f"❌{self.learning_topic} {section_id} all failed, skipping section")
                 return False
@@ -679,6 +713,9 @@ class TeachingVideoAgent:
                             self.review_status[section_id] = "clear"
                             break
                         self.review_status[section_id] = "needs_review"
+                        if self.cfg.variations > 1:
+                            # The reviewer can flag a take but cannot change its content independently.
+                            break
                         if not feedback.suggested_improvements or not self.optimize_with_feedback(section, feedback):
                             break
                         self.review_status[section_id] = "revised_unconfirmed"
@@ -698,6 +735,9 @@ class TeachingVideoAgent:
             section, agent_class, kwargs = section_data
             section_id = section.id
             agent = agent_class(**kwargs)
+            agent.output_dir = self.output_dir
+            agent.layout_fallbacks = self.layout_fallbacks
+            agent.batch_clips = self.batch_clips
             if section.id in self.section_codes:
                 agent.section_codes[section.id] = self.section_codes[section.id]
             success = agent.render_section(section)
@@ -749,6 +789,9 @@ class TeachingVideoAgent:
                         if success and revised and revised.visual:
                             target = next(s for s in self.sections if s.id == sid)
                             target.title, target.visual = revised.title, revised.visual
+                            target.composition = revised.composition
+                            if checks.get(sid, {}).get("rejected_layouts"):
+                                self.section_codes[sid] = directed_code(target, self.style)
 
                         if success and video_path:
                             results[sid] = video_path
@@ -836,6 +879,106 @@ class TeachingVideoAgent:
             print(f"❌ Failed to merge section videos: {e}")
             return None
 
+    def _render_take(self):
+        self.section_codes = {}
+        self.section_videos = {}
+        self.shot_checks = {}
+        self.review_status = {}
+        self.video_feedbacks = {}
+        self.generate_codes()
+        self.render_all_sections()
+        if len(self.section_videos) != len(self.sections):
+            missing = [s.id for s in self.sections if s.id not in self.section_videos]
+            raise ValueError(f"Sections need attention: {missing}. Previous export preserved")
+
+        with tempfile.TemporaryDirectory(dir=self.output_dir) as scratch:
+            merged = self.merge_videos(Path(scratch).resolve() / "candidate.mp4")
+            if not merged:
+                raise ValueError("Could not assemble the rendered sections")
+            report = review(merged)
+            if report["verdict"] != "PASS":
+                raise ValueError(f"Review failed: {report['findings']}")
+            hd = os.environ.get("C2V_QUALITY", "ql") == "qh"
+            if hd and (report["video"]["size"] != "1920x1080" or report["motion"]["fps"] != 60):
+                raise ValueError("Expected a 1080p60 output")
+            name = topic_to_safe_name(self.learning_topic)
+            final_video = self.output_dir / (f"{name}.mp4" if hd else f"{name}.preview.mp4")
+            report.update(path=str(final_video), sections=[s.id for s in self.sections],
+                          style=self.style, planner=self.plan_source,
+                          shot_checks=self.shot_checks, seed=self.cfg.seed,
+                          composition={s.id: s.composition for s in self.sections})
+            report["visual_review"] = self.review_status if self.use_feedback else "not_requested"
+            for sid, status in self.review_status.items():
+                if status != "clear":
+                    report["findings"].append(f"WARN {sid} visual review: {status}")
+            board = {"style": self.style, "sections": [vars(s) for s in self.sections]}
+            suffix = "" if hd else ".preview"
+            for filename, content in [("rendered_storyboard", board), ("review", report)]:
+                tmp = Path(scratch) / f"{filename}{suffix}.json"
+                tmp.write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp.replace(self.output_dir / tmp.name)
+            Path(merged).replace(final_video)
+        print(f"🎉 Video generated success: {final_video}")
+        return str(final_video)
+
+    def _presentations(self):
+        self.batch_clips = {}
+        plans, options = compose(self.sections, self.style, self.cfg.variations, self.cfg.seed)
+        catalog = plan_catalog(plans, options, self.style, self.cfg.seed)
+        if len(plans) == 1:
+            self.sections = plans[0]
+            self.layout_fallbacks = {}
+            for group in catalog["groups"]:
+                if len(group) == 1:
+                    section = self.sections[group[0]]
+                    selected = (section.composition or {}).get("layout", "custom")
+                    self.layout_fallbacks[section.id] = [item["layout"] for item in options[section.id]
+                                                         if item["layout"] != selected]
+            parent = self.output_dir
+            try:
+                if self.cfg.seed:
+                    self.output_dir = parent / "variations" / f"seed-{self.cfg.seed}"
+                    self.output_dir.mkdir(parents=True, exist_ok=True)
+                result = None if self.cfg.plan_only else self._render_take()
+                publish(self.output_dir / "composition.json", catalog)
+                selected = publish(self.output_dir / "selected_storyboard.json", catalog["takes"][0])
+                if self.cfg.plan_only:
+                    print(f"Validated {len(self.sections)} shots: {selected}")
+                    return str(selected)
+                return result
+            finally:
+                self.output_dir = parent
+
+        parent, original = self.output_dir, self.sections
+        root = batch_dir(parent, catalog)
+        suffix = "" if os.environ.get("C2V_QUALITY", "ql") == "qh" else ".preview"
+        self.layout_fallbacks = {}
+        try:
+            for i, (sections, take) in enumerate(zip(plans, catalog["takes"]), 1):
+                self.sections = sections
+                self.output_dir = root / f"take-{i:02d}"
+                self.output_dir.mkdir(parents=True, exist_ok=True)
+                path = publish(self.output_dir / "storyboard.json", board(self.style, sections))
+                take["storyboard"] = path.relative_to(root).as_posix()
+                if not self.cfg.plan_only:
+                    print(f"Rendering variation {i}/{len(plans)}")
+                    movie = Path(self._render_take())
+                    take["movie"] = movie.relative_to(root).as_posix()
+                    take["clips"] = [Path(self.section_videos[s.id]).relative_to(root).as_posix() for s in sections]
+                    for clip in take["clips"]:
+                        manifest = (root / clip).with_suffix(".qa.json")
+                        if manifest.is_file():
+                            signature = json.loads(manifest.read_text(encoding="utf-8"))["source"]
+                            self.batch_clips[signature] = root / clip
+            if self.cfg.plan_only:
+                result = publish(root / "plans.json", catalog)
+            else:
+                result = publish_comparison(root, catalog, suffix)
+            print(f"Compare {len(plans)} variations: {result}")
+            return str(result)
+        finally:
+            self.output_dir, self.sections = parent, original
+
     def GENERATE_VIDEO(self) -> str:
         """Generate complete video with MLLM feedback optimization"""
         try:
@@ -858,45 +1001,7 @@ class TeachingVideoAgent:
             else:
                 self.generate_outline()
                 self.generate_storyboard()
-            if self.cfg.plan_only:
-                path = self.output_dir / "storyboard.json"
-                print(f"Validated {len(self.sections)} shots: {path}")
-                return str(path)
-
-            self.generate_codes()
-            self.render_all_sections()
-            if len(self.section_videos) != len(self.sections):
-                missing = [s.id for s in self.sections if s.id not in self.section_videos]
-                raise ValueError(f"Sections need attention: {missing}. Previous export preserved")
-
-            with tempfile.TemporaryDirectory(dir=self.output_dir) as scratch:
-                merged = self.merge_videos(Path(scratch).resolve() / "candidate.mp4")
-                if not merged:
-                    raise ValueError("Could not assemble the rendered sections")
-                report = review(merged)
-                if report["verdict"] != "PASS":
-                    raise ValueError(f"Review failed: {report['findings']}")
-                hd = os.environ.get("C2V_QUALITY", "ql") == "qh"
-                if hd and (report["video"]["size"] != "1920x1080" or report["motion"]["fps"] != 60):
-                    raise ValueError("Expected a 1080p60 output")
-                name = topic_to_safe_name(self.learning_topic)
-                final_video = self.output_dir / (f"{name}.mp4" if hd else f"{name}.preview.mp4")
-                report.update(path=str(final_video), sections=[s.id for s in self.sections],
-                              style=self.style, planner=self.plan_source,
-                              shot_checks=self.shot_checks)
-                report["visual_review"] = self.review_status if self.use_feedback else "not_requested"
-                for sid, status in self.review_status.items():
-                    if status != "clear":
-                        report["findings"].append(f"WARN {sid} visual review: {status}")
-                board = {"style": self.style, "sections": [vars(s) for s in self.sections]}
-                suffix = "" if hd else ".preview"
-                for filename, content in [("rendered_storyboard", board), ("review", report)]:
-                    tmp = Path(scratch) / f"{filename}{suffix}.json"
-                    tmp.write_text(json.dumps(content, ensure_ascii=False, indent=2), encoding="utf-8")
-                    tmp.replace(self.output_dir / tmp.name)
-                Path(merged).replace(final_video)
-            print(f"🎉 Video generated success: {final_video}")
-            return str(final_video)
+            return self._presentations()
         except Exception as e:
             print(f"❌ Video generation failed: {e}")
             return None
@@ -1047,6 +1152,9 @@ def build_and_parse_args():
 
     parser.add_argument("--preview", action="store_true", help="Use 480p15 without replacing the HD export")
     parser.add_argument("--plan-only", action="store_true", help="Validate or generate the storyboard and stop before rendering")
+    parser.add_argument("--variations", type=int, default=1, metavar="N",
+                        help="Compare distinct arrangements of one storyboard. Multiple takes use structured visuals")
+    parser.add_argument("--seed", type=int, default=0, help="Deterministic variation of the layout choices")
     parser.add_argument("--directed-only", action="store_true", help="Limit the model to built-in visual forms, never generate Python")
     source.add_argument("--storyboard", type=Path, help="Render reviewed visual JSON locally with no API calls")
     source.add_argument("--local", help="Render an explicit short brief locally with no model or code generation")
@@ -1097,6 +1205,8 @@ if __name__ == "__main__":
         local_brief=args.local is not None,
         directed_only=args.directed_only,
         plan_only=args.plan_only,
+        variations=args.variations,
+        seed=args.seed,
         iconfinder_api_key=args.iconfinder_api_key or cfg("iconfinder", "api_key", ""),
         use_feedback=args.use_feedback,
         use_assets=args.use_assets,
