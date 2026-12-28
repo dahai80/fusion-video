@@ -6,35 +6,40 @@ license: Apache-2.0
 
 # Fusion Video Studio
 
-Produce a finished film from a topic: LLM agents write Manim code per
-section, render locally, then a deterministic tooling layer (fvtools)
-reviews, scores and titles it. Two director treatments are built in.
+Produce a storyboard from a topic, preview locally, then render and inspect the complete video. Run the commands below from the repository root with the pinned environment installed.
 
-## Choose the treatment
+## Start from the content
 
-- **Explainer** (default): rich labeled diagrams, pseudo-3D layered
-  cards, animated charts. 3Blue1Brown / Apple keynote energy. For
-  tutorials, architecture walkthroughs, longer-form teaching.
-- **Promo**: kinetic typography, graphic wipe/occlusion transitions,
-  max 2 focal elements, first-2-seconds hook, clean still ending.
-  Short brand-film energy. For launches, feature announcements,
-  channel intros. Distilled from Cinetic Studio craft rules.
+Use `C2V_STYLE=auto` by default. A product promo leads with an action. An explainer follows the object or causal change. Use `explainer` or `promo` for an explicit override. Both retain the original sky-blue background `#e0f2fe`.
 
-Both share director rules: readable windows, cut-the-repeat, one
-visual rule per section, type-in-motion, end-on-a-still.
+- For an object in motion, use `route` in travel order. Keep mobile and desktop devices in place when motion reverses.
+- For measurements, use `compare` with matching labels, values and one unit. Preserve example markers. Reject unsupported data.
+- Use `trend` for 3–6 ordered categories. Use `share` for parts of a whole totaling exactly 100%. Keep independent rates on a shared scale in `compare`.
+- For a repeating process use `cycle` with 3–4 distinct stages in order. The renderer closes the loop.
+- For hierarchies, use `layers` in top-to-bottom order. For a product action, use `focus` and a supported subject. Set `payload` to `image` for a photo interaction.
+- For areas on a right triangle, use `squares` with both leg lengths. Use custom Manim for other constructions only in a trusted execution environment.
 
-## Full pipeline (LLM + render)
+## Preview and export
 
 ```sh
-cd src
-C2V_STYLE=explainer|promo GLM_API_KEY=<key> sh run_glm_fusion.sh \
-  --knowledge_point "Topic here"
+sh src/run_glm_fusion.sh --preview --local "Feedback loop: Collect -> Review -> Train -> Deploy"
+sh src/run_glm_fusion.sh --preview --storyboard examples/variety.json
+sh src/run_glm_fusion.sh --plan-only --storyboard examples/compare.json
+sh src/run_glm_fusion.sh --preview --storyboard examples/remote-promo.json
+sh src/run_glm_fusion.sh --storyboard examples/cache.json
 ```
 
-Any OpenAI-compatible chat endpoint works (set `CLAUDE_BASE_URL`,
-`CLAUDE_MODEL`). Output: `src/CASES/<prefix>_<model>/<topic>/` with
-section codes, outline, storyboard and the merged mp4. The pipeline
-resumes: existing outline/storyboard/code files are reused.
+These examples need no API key. Check the accepted storyboard, rendered shots and `review.preview.json` or `review.json` in `src/CASES/FUSION_LOCAL/`. Rerun the same board after editing a shot to reuse unchanged, checked renders. An incomplete run must preserve the previous export.
+
+## Generate from a brief
+
+Configure `GLM_API_KEY`, `CLAUDE_BASE_URL` and `CLAUDE_MODEL` for the intended endpoint. Verify the endpoint first. The HD wrapper uses vision feedback unless `--no_feedback` is supplied. Preview mode skips feedback by default.
+
+```sh
+sh src/run_glm_fusion.sh --preview --directed-only --knowledge_point "Show a request going from phone to gateway to server."
+```
+
+Use `--directed-only` with small models to restrict the planner to built-in scenes and disable model-written Python. Output goes under `src/CASES/FUSION_GLM/<index>-<topic>--<style>/`. Look at the sampled frames and check facts against the original request. A passing media verdict and a successful vision review are separate results. Structured shots in `rendered_storyboard.json` can be replayed through the local command. Generated code and direct Python re-renders require a trusted environment.
 
 ## 1080p re-render (no LLM calls)
 
@@ -82,7 +87,7 @@ python -m fvtools.canvas_title "FUSION" "Local-first AI on Apple Silicon" -o tit
 python -m fvtools.canvas_title "Next: fusion-mlx" -o outro.mp4 --dark
 ```
 
-Letter assembly + accent underline sweep, settling to a still. PNG
+Type rise and accent underline sweep, settling to a still. PNG
 frames are piped straight to ffmpeg. Prepend/append these to the main
 cut for a branded open and close.
 
@@ -105,5 +110,5 @@ equivalents of these before debugging anything else.
 ## Tests
 
 ```sh
-python -m pytest tests/test_fvtools.py
+python -m pytest -q tests
 ```

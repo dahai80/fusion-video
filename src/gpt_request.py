@@ -4,15 +4,13 @@ import random
 import os
 import base64
 from openai import OpenAI
-import time
 import json
 import pathlib
 
 
 # Read and cache once
 _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
-with _CFG_PATH.open("r", encoding="utf-8") as _f:
-    _CFG = json.load(_f)
+_CFG = json.loads(_CFG_PATH.read_text(encoding="utf-8")) if _CFG_PATH.is_file() else {}
 
 
 def cfg(svc: str, key: str, default=None):
@@ -1065,15 +1063,14 @@ if __name__ == "__main__":
 
 
 def request_glm_video_img(
-    prompt: str, video_path: str, image_path: str, log_id=None, max_tokens: int = 4000, max_retries: int = 3
+    prompt: str, video_path: str, image_path: str = None, log_id=None, max_tokens: int = 4000, max_retries: int = 3
 ):
     """
     VLM Critic call rewired to the GLM OpenAI-compatible endpoint. Samples
     frames from the rendered video with ffmpeg and sends them as image_url
-    parts together with the grid reference image.
+    parts with timestamps and an optional reference image.
     """
     import subprocess
-    import tempfile
 
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
@@ -1085,7 +1082,7 @@ def request_glm_video_img(
 
     if not os.path.exists(video_path):
         raise FileNotFoundError(f"Video not found: {video_path}")
-    if not os.path.isfile(image_path):
+    if image_path and not os.path.isfile(image_path):
         raise FileNotFoundError(f"Image file not found: {image_path}")
 
     probe = subprocess.run(
@@ -1098,27 +1095,24 @@ def request_glm_video_img(
     except ValueError:
         total = 10.0
 
-    tmpdir = tempfile.mkdtemp(prefix="c2v-frames-")
-    frame_urls = []
-    for i, frac in enumerate([0.15, 0.4, 0.65, 0.9]):
-        out = os.path.join(tmpdir, f"frame{i}.png")
-        r = subprocess.run(
-            ["ffmpeg", "-y", "-ss", f"{max(0.0, total * frac - 0.2):.2f}", "-i", str(video_path), "-frames:v", "1", out],
-            capture_output=True,
-            text=True,
-        )
-        if r.returncode == 0 and os.path.exists(out):
-            with open(out, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-            frame_urls.append(f"data:image/png;base64,{b64}")
-
-    with open(image_path, "rb") as image_file:
-        b64_grid = base64.b64encode(image_file.read()).decode("utf-8")
-
     content = [{"type": "text", "text": prompt}]
-    for url in frame_urls:
-        content.append({"type": "image_url", "image_url": {"url": url, "detail": "low"}})
-    content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_grid}", "detail": "high"}})
+    for frac in (0.04, 0.28, 0.55, 0.78, 0.96):
+        t = max(0.0, min(total * frac, total - 0.08))
+        frame = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video_path),
+             "-frames:v", "1", "-vf", "scale=min(1120\\,iw):-2", "-c:v", "png",
+             "-f", "image2pipe", "-"],
+            capture_output=True, timeout=30,
+        )
+        if frame.returncode == 0 and frame.stdout:
+            b64 = base64.b64encode(frame.stdout).decode("ascii")
+            content.append({"type": "text", "text": f"Frame at {t:.2f}s"})
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+    if len(content) == 1:
+        raise ValueError("No frames decoded for the visual review")
+    if image_path:
+        b64_grid = base64.b64encode(pathlib.Path(image_path).read_bytes()).decode("ascii")
+        content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_grid}"}})
 
     retry_count = 0
     while retry_count < max_retries:

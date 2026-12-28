@@ -1,0 +1,18 @@
+{
+  "style": "explainer",
+  "sections": [
+    {
+      "id": "section_1",
+      "title": "Request size",
+      "visual": {
+        "kind": "compare", "labels": ["Original", "Packed"],
+        "values": [1.5, 0.6], "unit": "MB", "illustrative": true
+      }
+    },
+    {
+      "id": "section_2",
+      "title": "Where the request travels",
+      "visual": {"kind": "route", "labels": ["Phone", "Gateway", "Server"], "payload": "data"}
+    }
+  ]
+}

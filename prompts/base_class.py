@@ -1,128 +1,276 @@
-base_class = """
+# The injected source keeps each generated scene independently re-renderable.
+base_class = r'''
 class TeachingScene(Scene):
-    def setup_layout(self, title_text, lecture_lines):
-        # BASE
-        self.camera.background_color = "#e0f2fe"
-        self.title = Text(title_text, font_size=28, color="#0f172a").to_edge(UP)
-        self.add(self.title)
+    promo = False
 
-        # Left-side lecture content (bullets with "-")
-        lecture_texts = [Text(line, font_size=22, color="#334155") for line in lecture_lines]
-        self.lecture = VGroup(*lecture_texts).arrange(DOWN, aligned_edge=LEFT).scale(0.8)
-        self.lecture.to_edge(LEFT, buff=0.2)
-        self.add(self.lecture)
+    def setup_layout(self, title_text, lecture_lines, show_title=True):
+        self.bg, self.ink, self.muted = "#e0f2fe", "#0f172a", "#334155"
+        self.accent, self.soft, self.paper = "#075fbc", "#b5d4ea", "#f9fcff"
+        self._slots = []
+        self._illustrated = False
+        self.camera.background_color = self.bg
+        import manimpango
+        fonts = set(manimpango.list_fonts())
+        def installed(names):
+            return next((name for name in names if name in fonts), "")
+        self.sans = installed(("Helvetica Neue", "Inter", "Noto Sans", "DejaVu Sans", "Arial"))
+        self.cjk = installed(("PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC",
+                              "Microsoft YaHei", "Hiragino Sans GB", "WenQuanYi Zen Hei", "SimHei"))
+        self.title = self.label(title_text, 52, 12.4, bold=True, height=1.22, lines=2)
+        self.title.move_to([-6.22, 2.85, 0], aligned_edge=LEFT)
+        if show_title:
+            self.reserve("title", self.title)
+            self.add(self.title)
+        # Retain indexable narration for older custom subclasses without drawing a second transcript.
+        self.lecture = VGroup(*[self.label(s, 25, 11) for s in lecture_lines])
+        self.grid = {f"{row}{col+1}": np.array([(col-2.5)*2.06, 1.67-i*0.81, 0])
+                     for i, row in enumerate("ABCDEF") for col in range(6)}
+        self._focused = []
 
-        # Define fine-grained animation grid (4x4 grid on right side)
-        self.grid = {}
-        rows = ["A", "B", "C", "D", "E", "F"]  # Top to bottom
-        cols = ["1", "2", "3", "4", "5", "6"]  # Left to right
+    def label(self, value, size, width, color=None, bold=False, height=None, lines=1):
+        import re
+        value = str(value).strip()
+        uses_cjk = bool(re.search(r"[\u3400-\u9fff]", value))
+        if uses_cjk and not self.cjk:
+            raise ValueError("Install a Chinese font such as Noto Sans CJK SC to render these labels")
+        font = self.cjk if uses_cjk else self.sans
 
-        for i, row in enumerate(rows):
-            for j, col in enumerate(cols):
-                x = 0.5 + j * 1
-                y = 2.2 - i * 1
-                self.grid[f"{row}{col}"] = np.array([x, y, 0])
+        def make(text):
+            return Text(text, font=font, font_size=size, color=color or self.ink,
+                        weight="BOLD" if bold else "NORMAL", disable_ligatures=True)
+
+        def fit(text):
+            scale = min(1, width/max(text.width, 1e-6), (height or 8)/max(text.height, 1e-6))
+            return text.scale(scale), scale
+
+        label, scale = fit(make(value))
+        if scale < 0.78 and lines > 1:
+            # Try balanced, word-safe lines. Measure each candidate with the renderer's own fonts.
+            parts = re.findall(r"[^\s\u3000-\u9fff]+|[\u3000-\u9fff]|\s+", value)
+            for count in range(2, min(len(parts), lines)+1):
+                opportunities = [i for i in range(1, len(parts))
+                                 if parts[i] not in "，。！？、）》】.,:?!%"]
+                cuts = sorted({min(opportunities, key=lambda i: abs(
+                    len("".join(parts[:i])) - len(value)*row/count
+                )) for row in range(1, count)}) if opportunities else []
+                bounds = [0, *cuts, len(parts)]
+                rows = ["".join(parts[i:j]).strip() for i, j in zip(bounds, bounds[1:])]
+                if all(rows):
+                    candidate, score = fit(make("\n".join(rows)))
+                    if score > scale:
+                        label, scale = candidate, score
+        if height and size*scale < 13:
+            raise ValueError(f"Unreadable label in a {width:.1f} x {height:.1f} slot: {value!r}. Shorten it")
+        return label
+
+    @staticmethod
+    def bounds(item):
+        return (item.get_left()[0], item.get_bottom()[1], item.get_right()[0], item.get_top()[1])
+
+    @staticmethod
+    def intersects(a, b, gap=0):
+        return (min(a[2], b[2])-max(a[0], b[0]) > -gap and
+                min(a[3], b[3])-max(a[1], b[1]) > -gap)
+
+    def reserve(self, name, item, pad=0):
+        # Reserve the visible extent, including any planned pulse, before animating.
+        left, bottom, right, top = self.bounds(item)
+        box = (left-pad, bottom-pad, right+pad, top+pad)
+        if box[0] < -6.78 or box[2] > 6.78 or box[1] < -3.12 or box[3] > 3.62:
+            raise ValueError(f"Off-stage object: {name} {box}")
+        for other, previous in self._slots:
+            if self.intersects(box, previous, 0.045):
+                raise ValueError(f"Overlapping slots: {name} and {other}")
+        self._slots.append((name, box))
+        return item
+
+    def check_visible_text(self):
+        # Also check custom scenes which do not use the pre-planned slots.
+        seen, labels = set(), []
+        for group in self.mobjects:
+            for obj in group.get_family():
+                if id(obj) in seen or not isinstance(obj, (Text, MathTex, Tex)):
+                    continue
+                seen.add(id(obj))
+                if obj.width < 0.01 or obj.height < 0.01 or not any(
+                    p.get_fill_opacity() > 0.5 for p in obj.family_members_with_points()
+                ):
+                    continue
+                box = self.bounds(obj)
+                text = getattr(obj, "text", type(obj).__name__)
+                if box[0] < -6.95 or box[2] > 6.95 or box[1] < -3.72 or box[3] > 3.72:
+                    raise ValueError(f"Clipped text: {text!r}")
+                for other, prev in labels:
+                    if self.intersects(box, prev, -0.025):
+                        raise ValueError(f"Overlapping text: {text!r} and {other!r}")
+                labels.append((text, box))
+        return labels
+
+    def check_artwork(self, labels):
+        # Exclude glyph paths from the subject, including glyph paths inside a group.
+        fills, panels = [], []
+        def visit(item):
+            if isinstance(item, (Text, MathTex, Tex)):
+                return
+            if isinstance(item, ImageMobject):
+                self._illustrated = self._illustrated or item.width*item.height >= 1.5
+                return
+            if (isinstance(item, VMobject) and item.has_points() and item.get_fill_opacity() > 0.05
+                    and min(item.width, item.height) > 0.15):
+                fills.append(item.width * item.height)
+                if isinstance(item, Rectangle) and item.get_fill_opacity() > 0.8:
+                    panels.append(self.bounds(item))
+            for sub in item.submobjects:
+                visit(sub)
+        for item in self.mobjects:
+            visit(item)
+        for _, text in labels:
+            for panel in panels:
+                if self.intersects(text, panel, -0.06) and not (
+                    panel[0] <= text[0] and panel[1] <= text[1] and
+                    panel[2] >= text[2] and panel[3] >= text[3]
+                ):
+                    raise ValueError("Text crosses the edge of a filled panel")
+        if len(fills) >= 2 and sum(fills) > 1.5:
+            self._illustrated = True
+
+    def check_frame(self):
+        labels = self.check_visible_text()
+        if len(self._slots) <= 1:
+            self.check_artwork(labels)
+
+    def update_to_time(self, t):
+        # Inspect every animated frame after all object and scene updaters have run.
+        super().update_to_time(t)
+        if self._layout_error is not None:
+            return
+        try:
+            self.check_frame()
+        except ValueError as exc:
+            # Defer the exception until Manim has closed the movie writer thread.
+            self._layout_error = f"{exc} at {self.renderer.time:.3f}s"
+
+    def play(self, *args, **kwargs):
+        self._layout_error = None
+        result = super().play(*args, **kwargs)
+        if self._layout_error:
+            raise ValueError(self._layout_error)
+        self.check_frame()
+        return result
+
+    def wait(self, *args, **kwargs):
+        self.check_frame()
+        return super().wait(*args, **kwargs)
+
+    def tear_down(self):
+        self.check_frame()
+        if len(self._slots) <= 1 and not self._illustrated:
+            raise ValueError("Sparse drawing: show a substantial illustrated subject with filled components")
+        super().tear_down()
 
     def place_at_grid(self, mobject, grid_pos, scale_factor=1.0):
-        mobject.scale(scale_factor)
-        mobject.move_to(self.grid[grid_pos])
-        return mobject
+        point = self.grid[grid_pos]
+        w = 2 * (6.25 - abs(point[0]))
+        h = 2 * min(2.14 - point[1], point[1] + 2.82)
+        scale = min(scale_factor, w/max(mobject.width, 1e-6), h/max(mobject.height, 1e-6))
+        return mobject.scale(scale).move_to(point)
 
     def place_in_area(self, mobject, top_left, bottom_right, scale_factor=1.0):
-        tl_pos = self.grid[top_left]
-        br_pos = self.grid[bottom_right]
+        start, end = self.grid[top_left], self.grid[bottom_right]
+        width, height = np.abs(start-end)[:2] + np.array([1.90, 0.74])
+        fit = min(width/max(mobject.width, 1e-6), height/max(mobject.height, 1e-6))
+        return mobject.scale(fit * min(scale_factor, 1)).move_to((start+end)/2)
 
-        # Calculate center of the area
-        center_x = (tl_pos[0] + br_pos[0]) / 2
-        center_y = (tl_pos[1] + br_pos[1]) / 2
-        center = np.array([center_x, center_y, 0])
+    def shadow_card(self, rect, offset=(0.06, -0.06, 0), shadow_opacity=0.15):
+        shadow = rect.copy().set_fill(self.ink, opacity=shadow_opacity).set_stroke(width=0).shift(offset)
+        group = VGroup(shadow, rect)
+        self.play(FadeIn(group, shift=UP*0.10), run_time=0.4)
+        return group
 
-        mobject.scale(scale_factor)
-        mobject.move_to(center)
-        return mobject
+    def focus_on(self, target, scale=1.10, dim=0.4, run_time=0.5):
+        if self._focused:
+            self.unfocus()
+        others = [m for m in self.mobjects if target not in m.get_family()
+                  and m not in target.get_family() and m is not self.title]
+        self._focused = [(m, m.copy()) for m in [target, *others]]
+        self.play(target.animate.scale(scale), *[m.animate.fade(1-dim) for m in others], run_time=run_time)
 
-    # ===== kinetic helpers (call these for promo-style motion) =====
+    def unfocus(self, scale=None, run_time=0.4):
+        if self._focused:
+            self.play(*[Transform(m, original) for m, original in self._focused], run_time=run_time)
+            self._focused = []
 
-    def shadow_card(self, rect, offset=(0.06, -0.06, 0), shadow_opacity=0.25):
-        # Pseudo-3D card: dark copy behind the panel as a drop shadow.
-        shadow = rect.copy().set_fill("#0f172a", opacity=shadow_opacity).set_stroke(width=0)
-        shadow.shift(offset)
-        self.play(FadeIn(shadow, run_time=0.3))
-        self.play(FadeIn(rect, run_time=0.4))
-        return VGroup(shadow, rect)
-
-    def focus_on(self, target, scale=1.15, dim=0.4, run_time=0.6):
-        # Zoom emphasis: scale the active element up, dim everything else.
-        others = [m for m in self.mobjects if m is not target and m is not self.title]
-        anims = [target.animate.scale(scale)]
-        for m in others:
-            anims.append(m.animate.set_opacity(dim))
-        self.play(*anims, run_time=run_time)
-
-    def unfocus(self, scale=1 / 1.15, run_time=0.5):
-        # Restore opacity of everything except the lecture/title anchors.
-        anchors = set()
-        if hasattr(self, "title"):
-            anchors.add(self.title)
-        if hasattr(self, "lecture"):
-            anchors.add(self.lecture)
-        anims = []
-        for m in self.mobjects:
-            if m in anchors:
-                continue
-            anims.append(m.animate.set_opacity(1.0))
-        if anims:
-            self.play(*anims, run_time=run_time)
-
-    def wipe(self, color="#7c3aed", run_time=0.5):
-        # Full-screen accent rectangle sweeping left-to-right as a transition.
-        w, h = self.camera.frame_width, self.camera.frame_height
-        bar = Rectangle(width=w, height=h, fill_color=color, fill_opacity=1.0, stroke_width=0)
+    def wipe(self, color=None, run_time=0.5):
+        w, h = config.frame_width, config.frame_height
+        bar = Rectangle(width=w, height=h, fill_color=color or self.accent, fill_opacity=1, stroke_width=0)
         bar.move_to([-w, 0, 0])
         self.play(bar.animate.move_to([w, 0, 0]), run_time=run_time, rate_func=linear)
         self.remove(bar)
 
-    def kinetic_reveal(self, text, at_grid, mask_color="#7c3aed", run_time=0.8):
-        # Masked sweep reveal: a colored block passes over the word, leaving it behind.
+    def kinetic_reveal(self, text, at_grid, mask_color=None, run_time=0.8):
         self.place_at_grid(text, at_grid)
-        mask = Rectangle(width=text.width + 0.3, height=text.height + 0.2,
-                         fill_color=mask_color, fill_opacity=1.0, stroke_width=0)
-        mask.move_to(text.get_center() + np.array([-text.width - 0.2, 0, 0]))
-        self.add(text)
-        self.play(mask.animate.move_to(text.get_center() + np.array([text.width + 0.2, 0, 0])),
-                  run_time=run_time, rate_func=smooth)
-        self.remove(mask)
+        self.play(FadeIn(text, shift=UP*0.18), run_time=run_time)
         return text
 
     def letters_assemble(self, text, at_grid, run_time=1.0):
-        # Kinetic typography: letters fly in with a staggered wave.
         self.place_at_grid(text, at_grid)
-        chars = VGroup(*[c for c in text])
-        self.play(LaggedStart(*[FadeIn(c, shift=UP * 0.4) for c in chars],
-                              lag_ratio=0.12, run_time=run_time))
+        self.play(LaggedStart(*[FadeIn(c, shift=UP*0.18) for c in text], lag_ratio=0.1), run_time=run_time)
         return text
 
     def handoff(self, old, new, run_time=0.6):
-        # Occlusion handoff: new element covers the old exactly where it sat.
-        new.move_to(old.get_center())
-        self.play(FadeIn(new, scale=1.1), FadeOut(old, scale=0.9), run_time=run_time)
+        new.move_to(old)
+        self.play(FadeIn(new, shift=UP*0.1), FadeOut(old, shift=UP*0.1), run_time=run_time)
         return new
 
-    def count_up(self, at_grid, start, end, unit="", font_size=44, color="#7c3aed", run_time=1.2):
-        # Animated number counter (pure Text, no LaTeX dependency).
-        tracker = ValueTracker(start)
-        label = Text(str(int(start)), font_size=font_size, color=color)
-        label.add_updater(lambda m: m.become(
-            Text(str(int(round(tracker.get_value()))), font_size=font_size, color=color).move_to(m.get_center())
-        ))
-        self.place_at_grid(label, at_grid)
-        if unit:
-            unit_text = Text(unit, font_size=font_size * 0.5, color="#334155")
-            unit_text.next_to(label, RIGHT, buff=0.1)
-            self.play(FadeIn(unit_text, run_time=0.2))
-        self.play(tracker.animate.set_value(end), run_time=run_time)
-        label.clear_updaters()
-        if unit:
-            return VGroup(label, unit_text)
+    def count_up(self, at_grid, start, end, unit="", font_size=44, color=None, run_time=1.2):
+        places = max(len(str(v).partition(".")[2]) for v in (start, end))
+        def number(value):
+            label = self.label(f"{value:.{places}f}{unit}", font_size, 5, color or self.accent)
+            return self.place_at_grid(label, at_grid)
+        label = number(start)
+        self.play(UpdateFromAlphaFunc(label, lambda m, t: m.become(number(start+(end-start)*t))),
+                  run_time=run_time)
         return label
-"""
+
+    def square_on_edge(self, a, b, color=None):
+        # Walk a counterclockwise polygon. Its exterior lies to the right of each edge.
+        a, b = np.array(a), np.array(b)
+        x, y = (b-a)[:2]
+        offset = np.array([y, -x, 0])
+        return Polygon(a, b, b+offset, a+offset, color=color or self.ink,
+                       fill_opacity=0.08, stroke_width=3)
+
+    def show_leg_squares(self, a, b):
+        if min(a, b) <= 0:
+            raise ValueError("Both legs must be positive")
+        points = [ORIGIN, RIGHT*a, UP*b]
+        tri = Polygon(*points, color=self.ink, fill_color=self.soft, fill_opacity=1, stroke_width=3)
+        marker = RightAngle(Line(ORIGIN, RIGHT), Line(ORIGIN, UP), length=0.12*min(a, b),
+                            color=self.muted, stroke_width=2)
+        squares = VGroup(*[self.square_on_edge(start, end, self.accent if i==1 else self.ink)
+                           for i, (start, end) in enumerate(zip(points, points[1:]+points[:1]))])
+        diagram = VGroup(tri, marker, squares)
+        self.place_in_area(diagram, "A1", "F3")
+        values = [a*a, a*a+b*b, b*b]
+        def fmt(x):
+            return str(round(x, 5)).removesuffix(".0")
+        labels = VGroup(*[self.label(fmt(v), 37, square.width*0.78,
+                                     self.accent if i==1 else self.ink, True).move_to(square)
+                          for i, (v, square) in enumerate(zip(values, squares))])
+        equality = VGroup(*[self.label(text, 47, 1.5, self.accent if i==4 else self.ink, True)
+                            for i, text in enumerate([fmt(a*a), "+", fmt(b*b), "=", fmt(a*a+b*b)])])
+        equality.arrange(RIGHT, buff=0.23)
+        if equality.width > 5.6:
+            equality.scale_to_fit_width(5.6)
+        equality.move_to([3.1, -0.35, 0])
+        self.add(tri, marker)
+        for i, j in ((0, 0), (2, 2), (1, 4)):
+            self.play(DrawBorderThenFill(squares[i]), run_time=0.72)
+            self.play(FadeIn(labels[i]), run_time=0.30)
+            parts = [Indicate(labels[i], color=self.accent, scale_factor=1.08),
+                     FadeIn(equality[j], shift=RIGHT*0.18)]
+            if j:
+                parts.append(FadeIn(equality[j-1]))
+            self.play(*parts, run_time=0.64)
+        self.wait(1.25)
+'''

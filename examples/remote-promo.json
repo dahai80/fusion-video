@@ -1,0 +1,49 @@
+{
+  "style": "promo",
+  "sections": [
+    {
+      "id": "section_1",
+      "title": "On your phone",
+      "visual": {
+        "kind": "focus",
+        "icon": "phone",
+        "detail": "Open a photo on your desktop",
+        "payload": "image"
+      }
+    },
+    {
+      "id": "section_2",
+      "title": "The screen streams to you",
+      "visual": {
+        "kind": "route",
+        "labels": [
+          "Computer",
+          "Phone"
+        ],
+        "payload": "screen"
+      }
+    },
+    {
+      "id": "section_3",
+      "title": "Your tap travels back",
+      "visual": {
+        "kind": "route",
+        "labels": [
+          "Phone",
+          "Computer"
+        ],
+        "payload": "touch"
+      }
+    },
+    {
+      "id": "section_4",
+      "title": "Same desktop",
+      "visual": {
+        "kind": "focus",
+        "icon": "screen",
+        "detail": "The file stays on the computer",
+        "payload": "image"
+      }
+    }
+  ]
+}

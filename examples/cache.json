@@ -1,0 +1,17 @@
+{
+  "style": "explainer",
+  "sections": [
+    {
+      "id": "section_1",
+      "title": "First read: cache miss",
+      "lecture_lines": ["The photo is read from disk and cached in memory."],
+      "visual": {"kind": "route", "labels": ["Disk", "Memory", "App"], "payload": "image"}
+    },
+    {
+      "id": "section_2",
+      "title": "Second read: cache hit",
+      "lecture_lines": ["The app can now read the same photo from memory."],
+      "visual": {"kind": "route", "labels": ["Memory", "App"], "payload": "image"}
+    }
+  ]
+}

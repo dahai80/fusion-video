@@ -12,115 +12,74 @@ Usage:
 """
 import argparse
 import logging
-import subprocess
+import re
+from decimal import Decimal
 
 import skia
 
-from fvtools.canvas_title import BG_DARK, BG_LIGHT, TEXT_DARK_BG, TEXT_LIGHT_BG, ACCENT
-from fvtools.canvas_title import clamp01, ease_out, FPS, encode
+from fvtools import canvas_title
+from fvtools.canvas_title import (ACCENT, ACCENT_DARK, BG_DARK, BG_LIGHT, FPS, TEXT_DARK_BG,
+                                  TEXT_LIGHT_BG, clamp01, color, draw_centered, ease_out,
+                                  encode, fit_font, paint)
 
 log = logging.getLogger("fvtools.canvas_scene")
 
 
-def _c4(hexs, alpha=1.0):
-    return skia.Color4f(*[int(hexs[i:i + 2], 16) / 255 for i in (1, 3, 5)], alpha)
+def stat_text(value, p):
+    match = re.fullmatch(r"([+−-]?)(\d+)(\.\d+)?(\s*[A-Za-z%％×/μ\u4e00-\u9fff]*)", value)
+    if not match or p >= 1:
+        return value
+    sign, integer, fraction, unit = match.groups()
+    fraction = fraction or ""
+    places = len(fraction[1:])
+    current = Decimal(integer+fraction) * Decimal(str(max(0, p)))
+    return f"{sign}{current:.{places}f}{unit}"
 
-
-def _col(hexs, alpha=1.0):
-    return skia.Paint(_c4(hexs, alpha))
-
-
-
-def _accent_stroke(width_px):
-    paint = skia.Paint(_c4(ACCENT))
-    paint.setStrokeWidth(width_px)
-    return paint
 
 def render_frames(kind, a, b, dark=False, dur=3.0, width=1920, height=1080):
-    bg, fg = (BG_DARK, TEXT_DARK_BG) if dark else (BG_LIGHT, TEXT_LIGHT_BG)
-    t_size = int(width * 0.11)
-    s_size = int(width * 0.03)
-    st = skia.Typeface.MakeDefault()
+    if kind == "title":
+        yield from canvas_title.render_frames(a, b, dark, dur, width, height)
+        return
+    bg, fg, accent = (BG_DARK, TEXT_DARK_BG, ACCENT_DARK) if dark else (BG_LIGHT, TEXT_LIGHT_BG, ACCENT)
+    scale = min(width, height*16/9)
+    if kind == "stat_card":
+        main = fit_font(a, scale*0.153, width*0.86, True)
+        sub = fit_font(b, scale*0.040, width*0.87)
+    elif kind == "lower_third":
+        main = fit_font(a, scale*0.036, width*0.80, True)
+        sub = fit_font(b, scale*0.026, width*0.80)
+    elif kind == "quote_card":
+        main = fit_font(a, scale*0.070, width*0.86, True)
+        sub = fit_font(b, scale*0.030, width*0.85)
+    else:
+        raise ValueError(f"unknown scene kind '{kind}'")
 
-    n = int(dur * FPS)
+    n = max(1, round(dur*FPS))
     for f in range(n):
-        t = f / FPS
+        p = clamp01((f+1)/max(1, min(1.48*FPS, n*0.68)))
         surface = skia.Surface(width, height)
         c = surface.getCanvas()
-        c.clear(_c4(bg))
-
-        if kind == "title":
-            font = skia.Font(st, t_size)
-            m = font.measureText(a)
-            x = (width - m) / 2
-            for ch in a:
-                cw = font.measureText(ch)
-                frac = (x - (width - m) / 2) / max(m, 1)
-                p = ease_out(clamp01((t - 0.1 - frac * 0.5) / 0.45))
-                if p > 0:
-                    c.drawString(ch, x, height / 2 + (1 - p) * 40, font, _col(fg, p))
-                x += cw
-            up = ease_out(clamp01((t - 0.8) / 0.6))
-            if up > 0:
-                c.drawLine((width - m) / 2, height / 2 + 30,
-                           (width - m) / 2 + m * up, height / 2 + 30,
-                           _accent_stroke(6))
-            sp = clamp01((t - 1.3) / 0.5)
-            if sp > 0 and b:
-                sf = skia.Font(st, s_size)
-                sm = sf.measureText(b)
-                c.drawString(b, (width - sm) / 2, height / 2 + 90, sf, _col(fg, sp * 0.8))
-
-        elif kind == "lower_third":
-            # accent bar slides in from left (0-0.5s), text follows (0.3-0.8s),
-            # holds, bar retracts (dur-0.6 to dur)
-            pin = ease_out(clamp01(t / 0.5))
-            pout = clamp01((t - (dur - 0.6)) / 0.6)
-            bar_w = width * 0.62 * pin * (1 - ease_out(pout) if pout > 0 else 1)
-            bar_h = s_size * 4.2
-            bx, by = width * 0.08, height * 0.78
-            c.drawRect(skia.Rect.MakeXYWH(bx, by, bar_w, bar_h), _col(ACCENT, 0.92))
-            tp = ease_out(clamp01((t - 0.3) / 0.5)) * (1 - clamp01((t - (dur - 0.55)) / 0.5))
-            if tp > 0:
-                f1 = skia.Font(st, int(s_size * 1.2))
-                c.drawString(a, bx + 30, by + bar_h * 0.45, f1, _col("#ffffff", tp))
-                if b:
-                    f2 = skia.Font(st, s_size)
-                    c.drawString(b, bx + 30, by + bar_h * 0.85, f2, _col("#ffffff", tp * 0.85))
-
-        elif kind == "stat_card":
-            # number counts up center-left, label fades in beside it
-            num_f = skia.Font(st, int(width * 0.16))
-            target = int(a) if str(a).isdigit() else 0
-            val = round(target * ease_out(clamp01(t / 1.2)))
-            nf = skia.Font(st, int(width * 0.16))
-            num = str(val)
-            nw = nf.measureText(num)
-            c.drawString(num, (width - nw) / 2 - width * 0.06, height / 2 + width * 0.05, nf, _col(ACCENT))
-            lp = clamp01((t - 1.0) / 0.5)
-            if lp > 0 and b:
-                lf = skia.Font(st, int(width * 0.045))
-                lw = lf.measureText(b)
-                c.drawString(b, (width - lw) / 2 + width * 0.06, height / 2 + width * 0.05, lf, _col(fg, lp))
-
-        elif kind == "quote_card":
-            # text fades+rises center, thin accent rules grow above and below
-            p = ease_out(clamp01((t - 0.2) / 0.7))
-            qf = skia.Font(st, int(width * 0.055))
-            qw = qf.measureText(a)
-            qy = height / 2
-            if p > 0:
-                c.drawString(a, (width - qw) / 2, qy + (1 - p) * 30, qf, _col(fg, p))
-            rp = ease_out(clamp01((t - 0.5) / 0.6))
-            if rp > 0:
-                rw = width * 0.12 * rp
-                paint = _col(ACCENT)
-                paint.setStrokeWidth(3)
-                c.drawLine((width - rw) / 2, qy - width * 0.05, (width + rw) / 2, qy - width * 0.05, paint)
-                c.drawLine((width - rw) / 2, qy + width * 0.05, (width + rw) / 2, qy + width * 0.05, paint)
+        c.clear(color(bg))
+        if kind == "lower_third":
+            enter = ease_out(clamp01(p/0.67))
+            leave = ease_out(clamp01((f+1-n*0.81)/max(1, n*0.19)))
+            alpha = enter*(1-leave)
+            x = width*(0.068-0.05*(1-alpha))
+            bar = skia.Rect.MakeXYWH(x, height*0.666, scale*0.005, height*0.18)
+            c.drawRect(bar, paint(accent, alpha))
+            x += scale*0.024
+            c.drawString(a, x, height*(0.735 if b else 0.785), main, paint(fg, alpha))
+            if b:
+                c.drawString(b, x, height*0.821, sub, paint(fg, alpha*0.80))
         else:
-            raise ValueError(f"unknown scene kind '{kind}'")
-
+            rise = ease_out(clamp01(p/0.82))
+            stat = kind == "stat_card"
+            value = stat_text(a, rise) if stat else a
+            y = height*((0.424 if b else 0.5)+0.064*(1-rise))
+            draw_centered(c, value, main, width/2, y, accent if stat else fg, 0.5+0.5*rise)
+            if b:
+                draw_centered(c, b, sub, width/2, height*(0.692 if stat else 0.605),
+                              fg, ease_out(clamp01((p-0.40)/0.6)))
         yield surface.makeImageSnapshot().encodeToData().bytes()
 
 

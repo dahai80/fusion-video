@@ -1,82 +1,75 @@
 import json
 
+from .direction import brief_rules, direction, treatment
 
-def get_prompt2_storyboard(outline, reference_image_path):
 
-    base_prompt = f""" 
-    You are a professional education Explainer and Animator, expert at converting mathematical teaching outlines into storyboard scripts suitable for the Manim animation system.
+def get_prompt2_storyboard(outline, reference_image_path=None, style=None, brief=""):
+    style = style or treatment(brief)
+    if isinstance(outline, dict):
+        outline = json.dumps(outline, ensure_ascii=False)
+    try:
+        count = len(json.loads(outline)["sections"])
+    except (ValueError, TypeError, KeyError):
+        count = None
+    ref = "Use the reference composition where appropriate." if reference_image_path else ""
+    emphasis = (
+        "PRODUCT PROMO: use at least one focus close-up of the actual product in action. "
+        "Prefer focus for the first and final beat. Show an operating detail rather than an abstract benefit."
+        if style == "promo"
+        else "Prefer an explicit action or result in each title, using the key terms from the brief."
+    )
+    return f"""Direct this film as a sequence of full-frame scenes.
+Brief: {brief}
+Outline: {outline}
+{direction(style)}
+{emphasis}
+{ref}
 
-    ## Task
-    Convert the following teaching outline into a detailed step-by-step storyboard script:
+One scene per outline section, same order and IDs. Start mid-action. Use the following
+visual forms when they express the actual content. Choose the form separately for each
+scene. Repeat a form only for a meaningful comparison or a continuing action.
+- route: transfer or process in travel order. Give 2-4 short labels naming the stations.
+  Each label names a physical or logical endpoint. Never put a verb such as send, sync,
+  click or close between them. Data at rest is a focus shot, not a route. Desktop video
+  flows from the computer to the viewer, while input flows in the reverse direction.
+  Show the actual path, omit bypassed stations. For a second read or a return, keep
+  following the same payload to its destination. Payload is exactly one of "image"
+  (photo), "screen" (desktop stream), "touch" (input), "data" (everything else).
+- compare: 2-4 supplied nonnegative quantities with the same unit. Preserve the exact
+  label/value pairing and unit from the brief. Never estimate missing values.
+  Title: name only the metric or finding. Never repeat the numbers in the title.
+  Fields: kind="compare", labels (string array), values (numeric array), unit (string).
+  If the brief gives no numbers, never use compare.
+- trend: only for change over time. Use 3-6 labels in supplied order, values and one
+  unit. The labels are equally spaced categories. Use custom for irregular time scales.
+- share: only for a complete breakdown. Give 2-5 distinct labels, nonnegative values
+  adding to exactly 100, and unit="%". Never estimate missing categories, normalize
+  the input or turn independent rates into parts of a whole.
+- cycle: a repeating process or feedback loop. Give 3-4 distinct labels in order,
+  omitting the final return to the first stage. Use route for one-way transfers.
+- layers: a hierarchy or stack, 2-4 named layers from top to bottom. No time sequence.
+  Use kind="layers" and an array of labels copied from the brief.
+- focus: a close-up of one identifiable object doing its job. Pick one icon from
+  screen, chip, disk, server, database, gateway, cloud, phone, photo, code, document, network, water, rain. Use one concrete detail.
+  Fields: kind="focus", icon (string), detail (one short phrase). Use phone or screen for
+  a touch/click interaction, code for a code change, disk for a storage action. For a
+  photo set payload="image". For interactions outside these actions use custom.
+- squares: areas on a right triangle. Supply its two known leg lengths as legs=[a,b].\n- custom: use original Manim choreography for geometry, formulae, algorithms,
+  or any idea that needs its own drawing. Shape: {{"kind":"custom"}}.
 
-    {outline}
-    """
-
-    # Add reference image guidance
-    if reference_image_path:
-        base_prompt += f"""
-
-    ## Reference Image Available
-    A reference image has been provided to assist with designing the animations for this concept.
-
-    ### How to Use the Reference Image:
-    - Examine the visual elements, diagrams, layouts, and representations shown in the image
-    - Use the image to inspire and guide your animation design, especially for the KEY SECTIONS
-    - Focus on recreating the visual concepts using Manim objects (shapes, text, mathematical expressions)
-    - Pay attention to how information is organized spatially in the image
-    - If the image shows mathematical diagrams, design animations that build similar visualizations step by step
-    - Use the image to identify which sections should have more detailed/complex animations
-    - DO NOT reference the image directly in animations - instead recreate the concepts with Manim code
-    
-    ### Priority:
-    - Give extra attention to sections that can benefit most from the visual concepts shown in the reference image
-    """
-
-    base_prompt += """
-    ## Storyboard Requirements
-    
-    ### Content Structure
-    - For key sections (max 3 sections), use up to 5 lecture lines along with their corresponding 5 animations to provide a logically coherent explanation. Other sections contains 3 lecture points and 3 corresponding animations.
-    - In key sections, assets not forbiddened.
-    - Must keep each lecture line brief [NO MORE THAN 10 WORDS FOR ONE LINE].
-    - Animation steps must closely correspond to lecture points.
-    - Do not apply any animation to lecture lines except for changing the color of corresponding line when its related animation is presented.
-
-    ### Visual Design
-    - Colors: Background fixed at #000000, use ligt color for contrast.
-    - IMPORTANT: Provide hexadecimal codes for colors.
-    - Element Labeling: Assign clear colors and labels near all elements (formulas, etc.).
-
-    ### Animation Effects
-    - Basic Animations: Appearance, movement, color changes, fade in/out, scaling.
-    - Emphasis Effects: Flashing, color changes, bolding to highlight key knowledge points.
-
-    ### Constraints
-    - No panels or 3D methods.
-    - Avoid coordinate axes unless absolutely necessary.
-    - Focus animations on visualizing concepts that are difficult to grasp from lecture lines alone.
-    - Ensure that all animations are easy to understand.
-    - Do not involve any external elements (such as SVGs or other assets that require downloading or dependencies).
-
-    MUST output the storyboard design in JSON format:
-    {{
-        "sections": [
-            {{
-                "id": "section_1",
-                "title": "Sec 1: Section Title",
-                "lecture_lines": ["Lecture line 1", "Lecture line 2", ...],
-                "animations": [
-                    "Animation step 1: ...",
-                    "Animation step 2: ...",
-                    ...
-                ]
-            }},
-            ...
-        ]
-    }}
-    """
-
-    return base_prompt
+Keep the title specific and readable (up to 14 CJK characters or 7 words), labels up to
+7 CJK characters or 3 words. Write 1-3 short spoken lines per scene. Each line gets
+a matching action describing the object, what changes, and where the eye lands.
+Speech is narration only. No slide bullets, no hex colors, no camera moves while reading.
+Use the brief's language, including labels. Do not copy the example content.
+Use exactly one concise spoken sentence per action. Avoid meta commentary, redundant
+paraphrases and technical assumptions. Words for a subject, action and result suffice.
+Make the title state the visible result, not a topic heading. Preserve what travels and
+what stays in place. Do not invent steps, measurements, or a reason for an observed change.
+{brief_rules(brief, count)}
+Return JSON only:
+{{"sections":[{{"id":"section_1","title":"...","lecture_lines":["..."],
+"animations":["..."],"visual":{{"kind":"..."}}}}]}}"""
 
 
 def get_prompt_download_assets(storyboard_data):

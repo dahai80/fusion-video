@@ -1,6 +1,6 @@
 """Skia-based motion title renderer (P3).
 
-Renders brand-quality intro/outro cards (kinetic letter assembly,
+Renders brand-quality intro/outro cards (kinetic type,
 underline sweep, settle to still) with skia + piped ffmpeg encode. This
 is the Manim-independent drawing path -- what Manim cannot express well
 (type masks, per-letter kerning control, brand stingers) is drawn here.
@@ -10,11 +10,11 @@ Usage:
     python -m fvtools.canvas_title "Next episode: fusion-mlx" -o outro.mp4 --dark
 """
 import argparse
-import json
 import logging
 import subprocess
 
-import numpy as np
+from functools import lru_cache
+
 import skia
 
 log = logging.getLogger("fvtools.canvas_title")
@@ -23,8 +23,8 @@ BG_LIGHT = "#e0f2fe"
 BG_DARK = "#0f172a"
 TEXT_LIGHT_BG = "#0f172a"
 TEXT_DARK_BG = "#f8fafc"
-ACCENT = "#7c3aed"
-
+ACCENT = "#075fbc"
+ACCENT_DARK = "#59AAFF"
 FPS = 30
 
 
@@ -36,56 +36,66 @@ def clamp01(x):
     return max(0.0, min(1.0, x))
 
 
+def color(hex_value, alpha=1.0):
+    return skia.Color4f(*[int(hex_value[i:i+2], 16) / 255 for i in (1, 3, 5)], alpha)
+
+
+def paint(hex_value, alpha=1.0):
+    brush = skia.Paint(color(hex_value, alpha))
+    brush.setAntiAlias(True)
+    return brush
+
+
+@lru_cache(maxsize=128)
+def typeface(text, bold=False):
+    style = skia.FontStyle.Bold() if bold else skia.FontStyle.Normal()
+    mgr = skia.FontMgr.RefDefault()
+    for family in ("Helvetica Neue", "Inter", "Arial", "DejaVu Sans", "PingFang SC",
+                   "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei"):
+        face = mgr.matchFamilyStyle(family, style)
+        if face and all(skia.Font(face, 32).textToGlyphs(text)):
+            return face
+    if text:
+        fallback = mgr.matchFamilyStyleCharacter("", style, [], ord(max(text)))
+        if fallback and all(skia.Font(fallback, 32).textToGlyphs(text)):
+            return fallback
+    raise ValueError("No installed font covers the text. For Chinese install Noto Sans CJK SC.")
+
+
+def fit_font(text, size, max_width, bold=False):
+    font = skia.Font(typeface(text, bold), size)
+    font.setSubpixel(True)
+    width = font.measureText(text)
+    if width > max_width:
+        font.setSize(size * max_width / width * 0.99)
+    return font
+
+
+def draw_centered(canvas, value, font, x, y, ink, opacity=1):
+    box = skia.Rect()
+    font.measureText(value, bounds=box)
+    canvas.drawString(value, x-box.centerX(), y-box.centerY(), font, paint(ink, opacity))
+
+
 def render_frames(title, subtitle, dark=False, dur=3.0, width=1920, height=1080):
-    """Yield (t, skia surface) frames; letter assembly + underline + settle."""
-    bg = skia.Color4f(*[int(BG_DARK[i:i + 2], 16) / 255 for i in (1, 3, 5)], 1) if dark else \
-        skia.Color4f(*[int(BG_LIGHT[i:i + 2], 16) / 255 for i in (1, 3, 5)], 1)
-    fg = TEXT_DARK_BG if dark else TEXT_LIGHT_BG
-
-    n = int(dur * FPS)
-    title_size = int(width * 0.11)
-    sub_size = int(width * 0.028)
-    title_font = skia.Font(skia.Typeface.MakeDefault(), title_size)
-    sub_font = skia.Font(skia.Typeface.MakeDefault(), sub_size)
-
-    # measure
-    m = title_font.measureText(title)
-    x0 = (width - m) / 2
-    y0 = height / 2
-    sub_m = sub_font.measureText(subtitle)
-    sx0 = (width - sub_m) / 2
-
+    bg, fg, accent = (BG_DARK, TEXT_DARK_BG, ACCENT_DARK) if dark else (BG_LIGHT, TEXT_LIGHT_BG, ACCENT)
+    font = fit_font(title, min(width*0.113, height*0.205), width*0.86, True)
+    sub = fit_font(subtitle, min(width*0.035, height*0.064), width*0.86)
+    n = max(1, round(dur*FPS))
+    tw = font.measureText(title)
+    y = height*(0.42 if subtitle.strip() else 0.50)
     for f in range(n):
-        t = f / FPS
+        p = clamp01((f+1)/max(1, min(1.45*FPS, n*0.74)))
         surface = skia.Surface(width, height)
         c = surface.getCanvas()
-        c.clear(bg)
-
-        # phase 1: letters rise+fade in, staggered (0 - 1.2s)
-        # phase 2: accent underline sweeps under title (0.8 - 1.4s)
-        # phase 3: subtitle fades (1.3 - 1.8s), then still until end
-        x = x0
-        for ch in title:
-            cw = title_font.measureText(ch)
-            # per-letter progress with stagger by position
-            frac = (x - x0) / max(m, 1)
-            p = ease_out(clamp01((t - 0.1 - frac * 0.5) / 0.45))
-            if p > 0:
-                paint = skia.Paint(skia.Color4f(*[int(fg[i:i + 2], 16) / 255 for i in (1, 3, 5)], p))
-                c.drawString(ch, x, y0 + (1 - p) * 40, title_font, paint)
-            x += cw
-
-        up = ease_out(clamp01((t - 0.8) / 0.6))
-        if up > 0:
-            ap = skia.Paint(skia.Color4f(*[int(ACCENT[i:i + 2], 16) / 255 for i in (1, 3, 5)], 1))
-            ap.setStrokeWidth(6)
-            c.drawLine(x0, y0 + 30, x0 + m * up, y0 + 30, ap)
-
-        sp = clamp01((t - 1.3) / 0.5)
-        if sp > 0:
-            spaint = skia.Paint(skia.Color4f(*[int(fg[i:i + 2], 16) / 255 for i in (1, 3, 5)], sp * 0.8))
-            c.drawString(subtitle, sx0, y0 + 90, sub_font, spaint)
-
+        c.clear(color(bg))
+        rise = ease_out(clamp01(p/0.64))
+        # Move the whole run together to preserve kerning and compound glyphs.
+        draw_centered(c, title, font, width/2, y+(1-rise)*height*0.085, fg, 0.32+0.68*rise)
+        if subtitle.strip():
+            length = min(tw, width*0.13)*ease_out(clamp01((p-0.2)/0.58))
+            c.drawRect(skia.Rect.MakeXYWH((width-length)/2, height*0.565, length, height*0.007), paint(accent))
+            draw_centered(c, subtitle, sub, width/2, height*0.683, fg, clamp01((p-0.56)/0.44)*0.86)
         yield surface.makeImageSnapshot().encodeToData().bytes()
 
 
@@ -94,14 +104,14 @@ def encode(frames, out_path, width=1920, height=1080):
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "image2pipe", "-c:v", "png", "-r", str(FPS),
            "-i", "-",
-           "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", str(out_path)]
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for i, data in enumerate(frames):
-        log.debug("frame %d (%d bytes)", i, len(data))
-        p.stdin.write(data)
-    p.stdin.close()
-    if p.wait() != 0:
-        raise RuntimeError(f"ffmpeg encode failed for {out_path}")
+           "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-movflags", "+faststart", "-pix_fmt", "yuv420p", str(out_path)]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as p:
+        with p.stdin:
+            for i, data in enumerate(frames):
+                log.debug("frame %d (%d bytes)", i, len(data))
+                p.stdin.write(data)
+        if p.wait() != 0:
+            raise RuntimeError(f"ffmpeg encode failed for {out_path}")
     log.info("encoded %s", out_path)
 
 
