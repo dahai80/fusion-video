@@ -8,7 +8,7 @@
 # Required for teaching jobs: FUSION_VIDEO_KEY (put it in .worker.env next to
 # this script, gitignored, or export it in the login shell). LLM calls go
 # through the local fusion-gateway :11432 (model glm-5.3-flash). Marketing
-# jobs run the cinetic-studio skill through the claude CLI.
+# jobs run the cinetic-studio skill through the fusion-code CLI.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -78,8 +78,8 @@ run_marketing() { # run_marketing <jobId> <title> <payloadJson>
     brief=$(python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('detail') or '')" <<<"$payload" 2>/dev/null || echo "")
     log "marketing $id: start cinetic run for '$title'"
     local rc=0
-    ( cd "$dir" && claude -p "$title. ${brief} Use the cinetic-studio skill to produce one finished film in this directory." \
-        --permission-mode bypassPermissions --max-turns 60 \
+    ( cd "$dir" && fusion-code -p "$title. ${brief} Use the cinetic-studio skill to produce one finished film in this directory." \
+        --permission-mode bypassPermissions --max-duration 3600 \
         > "$dir/agent.log" 2>&1 ) || rc=$?
     if [ "$rc" -ne 0 ]; then
         mark "$id" failed "cinetic exit $rc: $(log_tail "$dir/agent.log")"
