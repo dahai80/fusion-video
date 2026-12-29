@@ -22,8 +22,12 @@ from gpt_request import *
 from prompts import *
 from prompts.direction import treatment
 from prompts.stage1 import get_prompt_beats
-from fvtools.composition import compose, select_layout
-from fvtools.presentations import batch_dir, board, plan_catalog, publish, publish_comparison
+from fvtools.composition import compose, linked_groups, select_presentation
+from fvtools.motion import model_intent, name_of
+from fvtools.presentations import (
+    batch_dir, board, compare_cuts, cut_dir, next_cut, plan_catalog, preview_selection, publish, publish_comparison,
+    retry_order,
+)
 from fvtools.planner import outline_document, plan_from_objects, read_json
 from fvtools.storyboard import apply_copy_edit, check_brief, check_outline, check_storyboard, directed_code, local_document
 from prompts.stage4 import get_feedback_revise_labels
@@ -46,6 +50,7 @@ class Section:
     animations: List[str]
     visual: Optional[dict] = None
     composition: Optional[dict] = None
+    intent: Optional[str] = None
 
 
 @dataclass
@@ -82,7 +87,7 @@ class RunConfig:
     directed_only: bool = False
     plan_only: bool = False
     variations: int = 1
-    seed: int = 0
+    seed: Optional[int] = None
 
 
 class TeachingVideoAgent:
@@ -148,6 +153,7 @@ class TeachingVideoAgent:
         self.layout_fallbacks = {}
         self.render_errors = {}
         self.batch_clips = {}
+        self.cut_source = None
 
         """6. For Efficiency"""
         self.token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -337,6 +343,7 @@ class TeachingVideoAgent:
                 animations=section_data.get("animations", []),
                 visual=section_data.get("visual"),
                 composition=section_data.get("composition"),
+                intent=model_intent(section_data),
             )
             self.sections.append(section)
 
@@ -689,9 +696,9 @@ class TeachingVideoAgent:
                     if not any(tag in reason for tag in ("Unreadable label", "No clear path", "Off-stage",
                                                          "Overlapping", "Clipped text", "Visible render defects")):
                         break
-                    rejected.append({"layout": section.composition["layout"], "reason": " ".join(reason.splitlines())})
+                    rejected.append({**section.composition, "reason": " ".join(reason.splitlines())})
                     print(f"Trying {name} for {section_id} with the same content")
-                    section.composition = select_layout(section, name).composition
+                    section.composition = select_presentation(section, name).composition
                     self.generate_section_code(section)
                     self.render_errors.pop(section_id, None)
                     success = self.debug_and_fix_code(section_id, self.max_fix_bug_tries, directed=True)
@@ -713,7 +720,7 @@ class TeachingVideoAgent:
                             self.review_status[section_id] = "clear"
                             break
                         self.review_status[section_id] = "needs_review"
-                        if self.cfg.variations > 1:
+                        if self.cfg.variations > 1 or self.cut_source:
                             # The reviewer can flag a take but cannot change its content independently.
                             break
                         if not feedback.suggested_improvements or not self.optimize_with_feedback(section, feedback):
@@ -738,6 +745,7 @@ class TeachingVideoAgent:
             agent.output_dir = self.output_dir
             agent.layout_fallbacks = self.layout_fallbacks
             agent.batch_clips = self.batch_clips
+            agent.cut_source = self.cut_source
             if section.id in self.section_codes:
                 agent.section_codes[section.id] = self.section_codes[section.id]
             success = agent.render_section(section)
@@ -905,9 +913,11 @@ class TeachingVideoAgent:
             final_video = self.output_dir / (f"{name}.mp4" if hd else f"{name}.preview.mp4")
             report.update(path=str(final_video), sections=[s.id for s in self.sections],
                           style=self.style, planner=self.plan_source,
-                          shot_checks=self.shot_checks, seed=self.cfg.seed,
+                          shot_checks=self.shot_checks, seed=self.cfg.seed or 0,
                           composition={s.id: s.composition for s in self.sections})
             report["visual_review"] = self.review_status if self.use_feedback else "not_requested"
+            if self.cut_source:
+                report["cut_source"] = self.cut_source
             for sid, status in self.review_status.items():
                 if status != "clear":
                     report["findings"].append(f"WARN {sid} visual review: {status}")
@@ -923,33 +933,57 @@ class TeachingVideoAgent:
 
     def _presentations(self):
         self.batch_clips = {}
-        plans, options = compose(self.sections, self.style, self.cfg.variations, self.cfg.seed)
-        catalog = plan_catalog(plans, options, self.style, self.cfg.seed)
+        history = self.output_dir / "last_cut.json"
+        state = {}
+        rotate = (self.cfg.variations == 1 and self.cfg.seed is None and
+                  all((s.visual or {}).get("kind", "custom") != "custom" for s in self.sections))
+        plans, options = compose(self.sections, self.style, self.cfg.variations, self.cfg.seed or 0,
+                                 brief="" if self.cfg.storyboard_path else self.learning_topic, rotate=rotate)
+        if rotate and len(plans) > 1:
+            quality = os.environ.get("C2V_QUALITY", "ql")
+            state = next_cut(history, self.sections, self.style, quality, len(plans))
+            plans = [preview_selection(plans[state["index"]], options, state.get("choices"))]
+        repeat = state.get("index", 0)
+        self.cut_source = state.get("source")
         if len(plans) == 1:
             self.sections = plans[0]
             self.layout_fallbacks = {}
-            for group in catalog["groups"]:
+            for group in linked_groups(self.sections):
                 if len(group) == 1:
-                    section = self.sections[group[0]]
-                    selected = (section.composition or {}).get("layout", "custom")
-                    self.layout_fallbacks[section.id] = [item["layout"] for item in options[section.id]
-                                                         if item["layout"] != selected]
+                    i = group[0]
+                    section = self.sections[i]
+                    selected, *fallbacks = retry_order(section, options, state, i)
+                    if selected != name_of(section.composition):
+                        self.sections[i] = select_presentation(section, selected)
+                    self.layout_fallbacks[section.id] = fallbacks
+            catalog = plan_catalog(plans, options, self.style, self.cfg.seed or 0)
             parent = self.output_dir
             try:
-                if self.cfg.seed:
-                    self.output_dir = parent / "variations" / f"seed-{self.cfg.seed}"
+                if self.cfg.seed is not None or repeat:
+                    self.output_dir = (parent / "variations" / f"seed-{self.cfg.seed}" if self.cfg.seed is not None
+                                       else cut_dir(parent, repeat))
                     self.output_dir.mkdir(parents=True, exist_ok=True)
+                    publish(self.output_dir / "storyboard.json", board(self.style, self.sections))
+                print("Animation: " + " / ".join(name_of(s.composition) for s in self.sections))
                 result = None if self.cfg.plan_only else self._render_take()
                 publish(self.output_dir / "composition.json", catalog)
                 selected = publish(self.output_dir / "selected_storyboard.json", catalog["takes"][0])
                 if self.cfg.plan_only:
                     print(f"Validated {len(self.sections)} shots: {selected}")
                     return str(selected)
+                if state and result:
+                    state["choices"] = [name_of(s.composition) for s in self.sections]
+                    publish(history, state)
+                    if isinstance(result, (str, Path)):
+                        page = compare_cuts(parent, Path(result).name, catalog, state)
+                        if page:
+                            print(f"Watch and choose shots: {page}")
                 return result
             finally:
                 self.output_dir = parent
 
         parent, original = self.output_dir, self.sections
+        catalog = plan_catalog(plans, options, self.style, self.cfg.seed or 0)
         root = batch_dir(parent, catalog)
         suffix = "" if os.environ.get("C2V_QUALITY", "ql") == "qh" else ".preview"
         self.layout_fallbacks = {}
@@ -1153,8 +1187,8 @@ def build_and_parse_args():
     parser.add_argument("--preview", action="store_true", help="Use 480p15 without replacing the HD export")
     parser.add_argument("--plan-only", action="store_true", help="Validate or generate the storyboard and stop before rendering")
     parser.add_argument("--variations", type=int, default=1, metavar="N",
-                        help="Compare distinct arrangements of one storyboard. Multiple takes use structured visuals")
-    parser.add_argument("--seed", type=int, default=0, help="Deterministic variation of the layout choices")
+                        help="Compare animation techniques and layouts. Multiple takes use structured visuals")
+    parser.add_argument("--seed", type=int, help="Repeat a fixed cut instead of rotating on a new render")
     parser.add_argument("--directed-only", action="store_true", help="Limit the model to built-in visual forms, never generate Python")
     source.add_argument("--storyboard", type=Path, help="Render reviewed visual JSON locally with no API calls")
     source.add_argument("--local", help="Render an explicit short brief locally with no model or code generation")

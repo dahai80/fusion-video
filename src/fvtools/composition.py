@@ -3,6 +3,7 @@ from math import prod
 from unicodedata import east_asian_width
 
 from fvtools.events import actors
+from fvtools.motion import FAMILY, TECHNIQUES, motion_options, name_of, score_motion
 
 # A layout describes the reading geometry. The same layout can express several different kinds of facts.
 LAYOUTS = {
@@ -23,7 +24,7 @@ GOALS = {
     "detail": {"inspect", "closeup", "cutaway", "tiles", "mosaic", "dissection"},
     "result": {"hero", "balance", "bars", "ribbon", "area", "flow"},
 }
-FAMILIES = {
+LAYOUT_FAMILIES = {
     "track": "horizontal",
     "bars": "horizontal",
     "ribbon": "horizontal",
@@ -54,8 +55,13 @@ def allowed_layouts(visual):
 def check_composition(composition, visual):
     if composition is None:
         return
-    if not isinstance(composition, dict) or not composition.keys() <= {"layout", "emphasis", "reveal"}:
-        raise ValueError("Composition accepts only layout, emphasis and reveal")
+    if not isinstance(composition, dict) or not composition.keys() <= {"layout", "emphasis", "reveal", "technique"}:
+        raise ValueError("Composition accepts only layout, emphasis, reveal and technique")
+    if "technique" in composition:
+        if "layout" in composition or "reveal" in composition:
+            raise ValueError("A saved animation technique owns its stage. Remove the layout and reveal")
+        if composition["technique"] not in tuple(option[0] for option in motion_options(visual)):
+            raise ValueError(f"Incompatible animation technique for {visual['kind']}")
     layout = composition.get("layout", "auto")
     if layout != "auto" and layout not in allowed_layouts(visual):
         raise ValueError(f"Choose a compatible layout for {visual['kind']}: {allowed_layouts(visual)}")
@@ -66,7 +72,7 @@ def check_composition(composition, visual):
             raise ValueError("Use a progressive or together reveal with flow or weave")
 
 
-def _candidates(section, style):
+def layout_options(section, style):
     visual = section.visual or {"kind": "custom"}
     hint = section.composition or {}
     kind = visual["kind"]
@@ -135,6 +141,11 @@ def _candidates(section, style):
 
 def _related(first, second):
     left, right = first.visual or {}, second.visual or {}
+    # A training/inference comparison is easiest to read on the same network.
+    # Explicitly authored shots can still opt into two different treatments.
+    if (left.get("kind") == right.get("kind") == "focus"
+            and {left["icon"], right["icon"]} == {"training", "inference"}):
+        return name_of(first.composition) == name_of(second.composition)
     return (
         left.get("kind") == right.get("kind") == "route"
         and left["labels"] == right["labels"][::-1]
@@ -143,7 +154,7 @@ def _related(first, second):
 
 
 def linked_groups(sections):
-    # Return trips stay in the same coordinate system, including across multiple legs.
+    # Keep the stage fixed during a comparison or a return trip.
     result = []
     for i in range(len(sections)):
         if i and _related(sections[i - 1], sections[i]):
@@ -159,7 +170,7 @@ def _blocks(sections, ranked):
         weights = {}
         for i in indices:
             for choice in ranked[i]:
-                name = choice["layout"]
+                name = name_of(choice)
                 weights.setdefault(name, []).append(choice["score"])
         choices = [(name, sum(values)) for name, values in weights.items() if len(values) == len(indices)]
         if not choices:
@@ -168,7 +179,7 @@ def _blocks(sections, ranked):
     return blocks
 
 
-def _arrangements(blocks, count):
+def _arrangements(blocks, count, rotate=False):
     # Keep the best distinct paths for each final layout. This avoids enumerating an exponential product.
     available = prod(len(choices) for _, choices in blocks)
     if count > available:
@@ -178,13 +189,25 @@ def _arrangements(blocks, count):
         states = {"": [(0, ())]}
         for position, (indices, choices) in enumerate(blocks):
             following = {}
+            seen = {FAMILY.get(p[position], p[position]) for p in selected}
+            fresh = [(k, w) for k, w in choices if FAMILY.get(k, k) not in seen]
+            # An automatic rerun must use a new action while one remains.
+            # Explicit variation counts can also explore combinations of layouts.
+            if rotate and fresh:
+                choices = fresh
             for name, weight in choices:
                 used = sum(previous[position] == name for previous in selected)
+                family = FAMILY.get(name, name)
+                similar = family in seen
                 paths = []
                 for last, options in states.items():
                     repeated = name == last
-                    same_family = FAMILIES.get(last, last) == FAMILIES.get(name, name)
+                    same_family = LAYOUT_FAMILIES.get(last, last) == LAYOUT_FAMILIES.get(name, name)
                     cost = 28 if repeated else 6 if same_family else 0
+                    if FAMILY.get(last, last) == family:
+                        cost = max(cost, 32)
+                    if similar:
+                        cost += 140 * len(indices)
                     for score, path in options:
                         paths.append((score + weight - cost - 300 * len(indices) * used, (*path, name)))
                 following[name] = sorted(paths, key=lambda pair: -pair[0])[:count]
@@ -205,35 +228,46 @@ def _seeded(blocks, ranked, seed):
         seed, digit = divmod(seed, len(order))
         name = order[digit]
         for i in indices:
-            item = next(item for item in ranked[i] if item["layout"] == name)
+            item = next(item for item in ranked[i] if name_of(item) == name)
             item["reasons"].append("requested seed")
-        result.append((indices, [(k, score + (120 * len(indices) if k == name else 0)) for k, score in choices]))
+        result.append((indices, [(k, score + (240 * len(indices) if k == name else 0)) for k, score in choices]))
     return result
 
 
-def select_layout(section, name):
+def select_presentation(section, name):
     if name == "custom":
         return section
-    spec = {**(section.composition or {}), "layout": name}
+    hint = section.composition or {}
+    spec = {k: v for k, v in hint.items() if k == "emphasis"}
+    if name in TECHNIQUES:
+        return replace(section, composition={**spec, "technique": name})
+    spec["layout"] = name
     if name in ("flow", "weave"):
-        spec.setdefault("reveal", "progressive" if name == "weave" else "together")
-    else:
-        spec.pop("reveal", None)
+        spec["reveal"] = hint.get("reveal", "progressive" if name == "weave" else "together")
     return replace(section, composition=spec)
 
 
-def compose(sections, style, count=1, seed=0):
+def compose(sections, style, count=1, seed=0, *, brief="", rotate=False):
     if not sections or type(count) is not int or count < 1:
         raise ValueError("Request a positive number of variations of a non-empty storyboard")
-    ranked = [sorted(_candidates(section, style), key=lambda item: -item["score"]) for section in sections]
+    ranked = []
+    for section in sections:
+        # A brief-wide cue about one measurement must not direct unrelated shots.
+        context = brief if len(sections) == 1 else ""
+        options = score_motion(section, style, layout_options(section, style), context)
+        ranked.append(sorted(options, key=lambda item: -item["score"]))
     blocks = _blocks(sections, ranked)
     if seed:
         blocks = _seeded(blocks, ranked, seed)
+    if rotate:
+        # Plan only as many cuts as there are distinct ways to act out the
+        # most flexible beat. Do not count a new placement as a new action.
+        count = max(len({FAMILY.get(name, name) for name, _ in choices}) for _, choices in blocks)
     plans = []
-    for names in _arrangements(blocks, count):
+    for names in _arrangements(blocks, count, rotate=rotate):
         result = []
         for (indices, _), name in zip(blocks, names):
             for i in indices:
-                result.append(select_layout(sections[i], name))
+                result.append(select_presentation(sections[i], name))
         plans.append(result)
     return plans, {section.id: items for section, items in zip(sections, ranked)}

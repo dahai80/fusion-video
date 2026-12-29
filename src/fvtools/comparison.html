@@ -19,6 +19,7 @@ h2{font-size:18px;font-weight:600;margin:0;line-height:1.4}
 #current{padding:22px 0}#counter,small{font-size:14px;color:#496179;font-variant-numeric:tabular-nums}
 #counter{white-space:nowrap;letter-spacing:.05em}
 #takes{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:clamp(14px,1.35vw,28px)}
+body.single{max-width:1000px}
 article{background:white;border:1px solid var(--line);border-radius:15px;overflow:hidden;min-width:0}
 article.chosen{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
 video{width:100%;display:block;aspect-ratio:16/9;background:#e0f2fe}
@@ -46,20 +47,31 @@ details{margin-top:18px;font-size:15px}summary{color:var(--blue);cursor:pointer}
 const $ = selector => document.querySelector(selector);
 const {takes, groups, style} = JSON.parse($("#data").textContent);
 const sections = takes[0].sections;
+if(takes.length === 1) document.body.classList.add("single");
 const zh = sections.some(s => /[\u3400-\u9fff]/.test(s.title));
 const t = (cn,en) => zh ? cn : en;
 const names = {
-  track:"横向跟随",weave:"分步展开",relay:"逐段特写",flow:"关系全景",loop:"循环回路",
+  track:"全程路径",weave:"分步展开",relay:"逐段特写",flow:"关系全景",loop:"循环回路",
   closeup:"侧面特写",hero:"产品居中",inspect:"局部放大",bars:"横条对比",columns:"同轴竖柱",
   tiles:"分格对照",area:"面积走势",ring:"环形占比",ribbon:"比例长条",mosaic:"面积分割",
   stack:"立体分层",cutaway:"嵌套剖面",strata:"分层展开",proof:"边上作方",balance:"等比方格",
   dissection:"拼合证明",zero:"共同零点"
 };
+const actions = {
+  journey:t("跟着物件走","Track the object"),dispatch:t("分段交接","Pass the payload"),
+  carousel:t("轮转回起点","Return on a wheel"),mirror:t("双屏联动","Mirror the action"),
+  clocks:t("同步计时","Race the clocks"),difference:t("抽出共同部分","Isolate the difference"),
+  gauge:t("逐次读表","Read the dial"),divide:t("按份拆开","Divide the whole"),
+  peel:t("逐层拆解","Open the stack"),contact:t("进入照片","Enter the photo"),
+  memory:t("深入存储单元","Reveal the cells"),pave:t("方砖移拼","Retile the square"),
+  propagate:t("追踪计算","Trace the signal"),attend:t("逐位置聚合","Gather by position"),
+  anchor:t("原件留在原处","Keep the original in place")
+};
 const choices = sections.map(() => 0);
 const players = [];
 const letter = n => n < 26 ? String.fromCharCode(65+n) : String(n+1);
 const pad = n => String(n).padStart(2,"0");
-let current = 0, playing = false;
+let current = 0, playing = false, previewFrame = true;
 document.documentElement.lang = t("zh-CN", "en");
 document.title = t("分镜对比","Compare shots")+" · Fusion Video";
 $("nav").ariaLabel = t("选择镜头","Select a shot");
@@ -77,7 +89,7 @@ function element(tag,parent,text){
 function stop(){
   playing = false;
   players.forEach(v => v.pause());
-  $("#play").textContent = t("一起播放","Play all");
+  $("#play").textContent = visible.length === 1 ? t("播放","Play") : t("一起播放","Play all");
 }
 function seek(video){
   if(Number.isFinite(video.duration)){
@@ -87,6 +99,26 @@ function seek(video){
 function seekAll(){
   stop();
   players.forEach(seek);
+}
+async function prepareClip(video){
+  if(!players.includes(video) || playing) return;
+  // A simple static server may return the entire file without byte ranges.
+  // Such clips decode, yet every seek lands at zero. Use the local bytes only
+  // for those clips. Direct file playback and seekable streams stay native.
+  const src = new URL(video.currentSrc);
+  if(src.protocol.startsWith("http") && src.origin===location.origin &&
+     video.seekable.length===1 && video.seekable.end(0)===0 && video.duration>0){
+    video.oncanplaythrough = null;
+    try {
+      const response = await fetch(src,{mode:"same-origin"});
+      if(!response.ok) return;
+      const bytes = await response.blob();
+      if(!players.includes(video) || playing) return;
+      video.src = URL.createObjectURL(bytes);
+    } catch {
+      // Keep the original playable stream if offline.
+    }
+  }
 }
 function group(){
   return groups.find(indices => indices.includes(current));
@@ -111,7 +143,7 @@ function refresh(){
     btn.setAttribute("aria-pressed",String(k===selected));
     btn.textContent = k===selected ? t("已选","Selected") : t("选用","Choose");
   });
-  const linked = group().length>1 ? t(" · 往返镜头会一起切换"," · Return shots stay paired") : "";
+  const linked = group().length>1 ? t(" · 关联镜头会一起切换"," · Linked shots stay paired") : "";
   $("footer").textContent = t("所选版本","Your picks")+"   "+choices.map((k,i) => pad(i+1)+" "+letter(k)).join("   /   ")+linked;
 }
 function show(i){
@@ -119,7 +151,9 @@ function show(i){
   current = i;
   $("h1").textContent = sections[i].title;
   $("#counter").textContent = pad(i+1)+" / "+pad(sections.length);
-  $("#position").value = 1000;
+  previewFrame = true;
+  $("#position").value = 520;
+  players.forEach(v => { if(v.src.startsWith("blob:")) URL.revokeObjectURL(v.src); });
   players.length = 0;
   $("#takes").replaceChildren();
   const distinct = new Map();
@@ -128,22 +162,25 @@ function show(i){
     if(!distinct.has(key)) distinct.set(key, k);
   });
   visible = [...distinct.values()];
+  stop();
   $("details").hidden = visible.length===takes.length;
-  $("#takes").style.setProperty("--cols",Math.min(3,visible.length));
+  $("#takes").style.setProperty("--cols",visible.length===4 ? 2 : Math.min(3,visible.length));
   visible.forEach(k => {
     const take = takes[k];
-    const layout = take.sections[i].composition.layout;
+    const {layout, technique} = take.sections[i].composition;
     const card = element("article",$("#takes"));
     const head = element("div",card);
     head.className = "row";
-    const title = element("h2",head,letter(k)+"   "+(zh && names[layout] || layout));
-    if(k===0) element("small",head,t("自动推荐","Recommended"));
+    const label = technique ? actions[technique] : (zh && names[layout] || layout);
+    const title = element("h2",head,letter(k)+"   "+label);
+    if(take.recommended ?? k===0) element("small",head,t("自动推荐","Recommended"));
     const video = element("video",card);
     players.push(video);
     video.preload = "auto";
     video.muted = video.playsInline = true;
     video.setAttribute("aria-label",title.textContent+" · "+sections[i].title);
     video.onloadedmetadata = () => { if(!playing) seek(video); };
+    video.oncanplaythrough = () => prepareClip(video);
     video.ontimeupdate = () => {
       if(playing && players.includes(video) && video.duration && players.every(v => !(v.duration>video.duration))){
         $("#position").value=1000*video.currentTime/video.duration;
@@ -156,10 +193,10 @@ function show(i){
       if(players.includes(video)) $("footer").textContent = t("视频无法读取，请保留完整输出目录。","Clip unavailable. Keep the complete output directory.");
     };
     video.src = take.clips[i];
-    const actions = element("div",card);
-    actions.className = "row";
-    movieLink(actions,take,t("查看整片","Full video"));
-    const btn = element("button",actions);
+    const buttons = element("div",card);
+    buttons.className = "row";
+    movieLink(buttons,take,t("查看整片","Full video"));
+    const btn = element("button",buttons);
     btn.setAttribute("aria-label",t("选择版本 ","Choose take ")+letter(k));
     btn.onclick = () => { group().forEach(j => choices[j]=k); refresh(); };
   });
@@ -170,7 +207,8 @@ $("summary").textContent = t("全部整片","All full videos")+" · "+takes.leng
 takes.forEach((take,k) => movieLink($("details"),take,letter(k)));
 $("#play").onclick = () => {
   if(playing){stop();return;}
-  if(Number($("#position").value)>=999) $("#position").value=0;
+  if(previewFrame || Number($("#position").value)>=999) $("#position").value=0;
+  previewFrame = false;
   playing = true;
   $("#play").textContent = t("暂停","Pause");
   players.forEach(video => {
@@ -178,7 +216,7 @@ $("#play").onclick = () => {
     if(!video.ended) video.play().catch(err => { if(err.name!=="AbortError" && players.includes(video)) stop(); });
   });
 };
-$("#position").oninput = seekAll;
+$("#position").oninput = () => { previewFrame=false; seekAll(); };
 $("#end").onclick = () => { $("#position").value=1000; seekAll(); };
 $("#reset").onclick = () => { choices.fill(0); refresh(); };
 $("#save").onclick = () => {

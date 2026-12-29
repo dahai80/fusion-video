@@ -42,7 +42,7 @@ class DirectedShots:
         )
         return VGroup(base, window, folder, rows.shift(RIGHT * 0.35))
 
-    def device(self, kind):
+    def device(self, kind, *, moving_parcel=False):
         ink, accent, face, soft = self.ink, self.accent, self.paper, self.soft
         if kind == "photo":
             return self.photo()
@@ -263,7 +263,14 @@ class DirectedShots:
                 fill_color=face,
                 fill_opacity=1,
             )
-            cargo = self.device("parcel").scale_to_fit_height(0.86).move_to(trailer)
+            # Keep the stage truck closed when a separate parcel is travelling.
+            # The tracking shot uses an open cutaway to show the load instead.
+            if moving_parcel:
+                shutter = VGroup(*[self.plate(1.68, 0.23, soft, 0.04) for _ in range(4)])
+                shutter.arrange(DOWN, buff=0.045).move_to(trailer)
+                cargo = VGroup(shutter, self.plate(0.55, 0.14, ink).move_to(shutter[-1]))
+            else:
+                cargo = self.device("parcel").scale_to_fit_height(0.86).move_to(trailer)
             axle = self.plate(3.26, 0.18, ink).move_to([0.02, -0.56, 0])
             wheels = VGroup(
                 *[
@@ -481,7 +488,7 @@ class DirectedShots:
         cap = {2: 3.24, 3: 2.67, 4: 2.03}[n]
         stations = []
         for x, label, kind in zip(xs, labels, kinds):
-            item = self.device(kind)
+            item = self.device(kind, moving_parcel=payload == "parcel")
             item.scale(cap / max(item.width, item.height)).move_to([x, y, 0])
             name_width = min(12.1 / n, 2 * (6.70 - abs(x)))
             name = self.label(label, 32, name_width, bold=True, height=0.86, lines=2).move_to([x, -2.30, 0])

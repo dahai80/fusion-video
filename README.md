@@ -2,6 +2,18 @@
 
 Fusion's generation engine for animated explainers and product demonstrations, based on [showlab/Code2Video](https://github.com/showlab/Code2Video) and Manim Community 0.19. [中文快速上手](README.zh-CN.md)
 
+## Start with a sentence
+
+After setup, give the generator one quoted brief. No animation settings are required.
+
+```sh
+sh src/run_glm_fusion.sh "Compare latency. First 480 ms, Repeat 320 ms, Cached 82 ms. Example data."
+```
+
+With `GLM_API_KEY` set, this shorthand uses the [configured model](#generate-from-a-brief) for structured direction. HD model runs also send sampled frames for review. Without a key it uses the local parser. Use `--local` for offline work even when a key is set.
+
+The first run picks an action that explains the content. Run the same command again to see another interpretation. A latency comparison can start several timers together, isolate the difference by removing their common amount, or take readings on one dial. A delivery can follow a moving truck or show each handoff. Open the printed `index.html` to compare successful versions.
+
 ## Start with a local preview
 
 Install Python 3.12, FFmpeg (including ffprobe), and the system dependencies for Manim, Cairo and Pango. For Chinese labels, install PingFang SC, Noto Sans CJK SC or an equivalent supported CJK font. Run these commands from the repository root.
@@ -24,17 +36,20 @@ Local planning recognizes specific actions, named measurements, layers and order
 
 ## Compare different ways to tell the same story
 
+The model may describe what to watch for in a short `intent`, such as a handoff, a gap or a reveal. If it omits this hint, the renderer infers the action from the brief and the validated objects, units and events. It ranks only compatible actions. A duration can drive a stopwatch. A file size cannot. The [15-shot example](examples/techniques.json) leaves every decision to the generator.
+
 ```sh
-sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/compositions.json
+sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/techniques.json
 sh src/run_glm_fusion.sh --preview --variations 3 --local "Phone -> Gateway -> [Search, Database] -> Server"
 sh src/run_glm_fusion.sh --preview --variations 3 --local "A parcel moves from the warehouse via a truck to the shop."
 ```
 
-Open the printed `index.preview.html` locally with its output directory intact. Pick a shot, play the alternatives together, scrub to the same relative point or compare their final frames. Choose your favorite for each shot. Return trips stay paired. **Save storyboard** exports one combined JSON file for `sh src/run_glm_fusion.sh --storyboard <saved-file.json>`. The replay needs no model.
+Open the printed `index.preview.html` locally with its output directory intact. Pick a shot, play the alternatives together, scrub to the same relative point or compare their final frames. Choose your favorite for each shot. Return trips and automatically paired training/inference shots switch together. **Save storyboard** exports one combined JSON file for `sh src/run_glm_fusion.sh --storyboard <saved-file.json>`. The replay needs no model.
 
-The default is one recommended cut. The planner weighs the content, label lengths, number of subjects and neighboring layouts. `--variations N` plans the content once, then assembles N distinct cuts without generating Python. Repeated shots can reuse a checked clip. Two independent shots with three layouts each give nine cuts. Pinned layouts, linked trips and all-zero measurements reduce the number available. The command reports the limit if the request exceeds it.
-
-Use `--plan-only` to inspect the choices before rendering. Use `--seed 1` to reproduce an alternative arrangement of the same board. The seed affects composition only. Single seeded runs are separate from the default export. An automatic single shot that fails a layout check can retry another compatible geometry locally. A pinned layout or an explicit set of variations must pass as requested.
+- **Run again** to rotate through different actions on unpinned structured shots. The first cut is in the topic directory. Later cuts use `variations/auto-2/`, `auto-3/` and so on. The rotation wraps when the most flexible shot runs out of compatible actions. Different placements of the same animation count once. Some facts have only one suitable action.
+- **Keep a preview** by running the HD command for the same board next. It reuses the actual preview selection. Failed renders and `--plan-only` leave the position in `last_cut.json` unchanged. An automatic single shot can retry another compatible action if a layout check fails.
+- **Repeat a cut** with `--seed 0` for the recommendation or another fixed seed for a reproducible alternative. Seeded runs have separate directories. Replay a saved storyboard to preserve individual decisions.
+- **Get several cuts at once** with `--variations N`. One plan supplies N distinct combinations, including different layouts once the actions are exhausted. Compatible clips can be reused. A pinned shot or an explicit batch must pass as requested. The command reports the available count when N is too large.
 
 | Task | Command |
 | --- | --- |
@@ -56,7 +71,7 @@ sh src/run_glm_fusion.sh --plan-only --knowledge_point "Show a request going fro
 
 `C2V_STYLE=auto` detects promotional briefs in Chinese and English. Override it with `explainer` or `promo`, or specify `style` in a local board. Both treatments keep the original sky-blue background (`#e0f2fe`). Promo shots prioritize product actions and use shorter holds. `C2V_QUALITY=ql` and `qh` select preview and HD quality. The Fusion wrapper defaults to HD.
 
-The compact planner asks for titles, named objects and actions. For branching paths it can accept ordered events. Explicit measurements, route order and layer names in the brief take precedence. Other topics use the full storyboard planner. Use `--directed-only` to restrict both fresh and cached boards to structured shots. The renderer handles spacing, device artwork, timing and charts. Multiple variations always use this restriction. Vision feedback on multiple takes is advisory so a reviewer cannot change their content independently.
+The compact planner asks for titles, named objects and actions. For branching paths it can accept ordered events. Explicit measurements, route order and layer names in the brief take precedence. Other topics use the full storyboard planner. Use `--directed-only` to restrict both fresh and cached boards to structured shots. The renderer handles spacing, device artwork, timing and charts. Multiple variations always use this restriction. Vision feedback on rotating cuts and multiple takes is advisory so a reviewer cannot change their content independently.
 
 Single-take model runs without that flag also support custom Manim scenes. This executes generated Python. Use trusted inputs and an isolated execution environment. The layout checks do not provide a sandbox. Both `--local` and `--storyboard` always disable custom scenes.
 
@@ -73,7 +88,7 @@ Save a JSON array, or wrap it in an object with `style` and `sections`. IDs defa
 ]
 ```
 
-Each shot can omit `composition` for automatic direction. Add `"composition":{"emphasis":"detail"}` alongside `visual` to prefer an overview, sequence, detail or result. Use `"composition":{"layout":"columns"}` to pin a compatible geometry. The [example storyboard](examples/compositions.json) combines a split, a focus change, a join, a measurement and a product interaction.
+Leave `composition` out for automatic direction. A saved board uses either `composition.technique` for choreography or `composition.layout` for a fixed layout. Older layout pins still use their original renderer. For example, `"composition":{"technique":"clocks"}` requires a comparison in time units. The [motion registry](src/fvtools/motion.py) defines the compatibility rules. The table below lists the fixed layouts. Add `"composition":{"emphasis":"detail"}` alongside `visual` to prefer an overview, sequence, detail or result. Use `"composition":{"layout":"columns"}` to pin a compatible geometry. The [example storyboard](examples/compositions.json) combines a split, a focus change, a join, a measurement and a product interaction.
 
 | Kind | Fields | Compatible layouts |
 | --- | --- | --- |
@@ -97,7 +112,7 @@ All charts accept `illustrative: true` to mark example data. All-zero comparison
 
 Look in `src/CASES/FUSION_LOCAL/` or `src/CASES/FUSION_GLM/` under `<index>-<topic>--<style>/`. The output includes a normalized storyboard, standalone section code, per-section clips, the merged movie and a review report. The HD re-render script writes `final_hd/full_hd.mp4` and a separate review. The generated animation is silent unless audio is added in a separate finishing step.
 
-- `composition.json` records the candidate layouts, their scores, preferences and the single selected cut. `selected_storyboard.json` lets you preview the plan. Multi-take plans are under `variations/` in `plans.json`. Reviewed takes have a shared `choices.json` and `index.html`. Preview names include `.preview`.
+- `composition.json` records the candidate actions and layouts, their scores, preferences and the selected cut. `selected_storyboard.json` lets you preview the plan. Multi-take plans are under `variations/` in `plans.json`. Reviewed takes have a shared `choices.json` and `index.html`. Automatic cuts share the page in the topic directory, grouped by content and quality. Preview names include `.preview`.
 - `rendered_storyboard.json` records the accepted shots. A board containing only directed shots can be replayed through `--storyboard`.
 - `review.json` reports video properties, per-shot checks, reuse, decode issues, empty or static runs, freezes and separate vision status. `PASS` refers to automated checks. Inspect `visual_review` for unavailable or unconfirmed feedback.
 - If a shot fails, use its ID and diagnostic to shorten the label, separate the subjects, correct the unit, or divide a crowded sequence into more shots. A local board must supply its own facts. A generated chart checks values against the brief, with no implicit unit conversion.

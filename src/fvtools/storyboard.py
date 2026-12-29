@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fvtools.composition import check_composition
+from fvtools.motion import TECHNIQUES, name_of
 from fvtools.events import actors, check_payload, normalize_scene
 from fvtools.subjects import SUBJECTS, subject_for
 from prompts.direction import requested_count
@@ -64,6 +65,10 @@ TREND = re.compile(r"趋势|走势|随时间|逐[日月年周]|变化曲线|\b(?
 SHARE = re.compile(r"构成|占比|份额|饼图|环形图|\b(?:breakdown|composition|shares|donut|pie chart)\b", re.IGNORECASE)
 CYCLE = re.compile(r"闭环|循环|飞轮|\b(?:cycles?|feedback loop|flywheel)\b", re.IGNORECASE)
 COMPARE = re.compile(r"对比|比较|升至|降到|降至|增加到|\b(?:compare|comparing|comparison|versus|vs)\b", re.IGNORECASE)
+METRIC = re.compile(
+    r"耗时|用时|时延|延迟|响应时间|加载时间|成功率|准确率|吞吐量|大小|占用量|差距|差多少"
+    r"|\b(?:latenc\w*|duration|response time|loading time|load time|size|rate|gap|difference)\b", re.I
+)
 
 
 def _measurements(brief, unit=""):
@@ -140,7 +145,9 @@ def chart_groups(brief):
     # A line break between a metric and its values is common in pasted tables.
     start = None
     for clause in re.finditer(r"[^；;\n]+", brief):
-        if not any(cue.search(clause[0]) for cue in (COMPARE, SHARE, TREND)):
+        if not any(cue.search(clause[0]) for cue in (COMPARE, SHARE, TREND)) and not (
+            METRIC.search(clause[0]) and sum(bool(unit) for _, unit in _measurements(clause[0])) >= 2
+        ):
             continue
         if start is not None:
             text = brief[start : clause.start()]
@@ -304,7 +311,7 @@ def _validate(doc, expected, brief, offline, style):
         else:
             raise ValueError(f"Unknown visual kind. Choose {', '.join(LABEL_LIMITS)}, scene, focus, squares or custom")
         check_composition(section.get("composition"), visual)
-        signature = (json.dumps(visual, sort_keys=True), (section.get("composition") or {}).get("layout", "auto"))
+        signature = (json.dumps(visual, sort_keys=True), name_of(section.get("composition")))
         if signature == previous:
             raise ValueError("Two adjacent scenes repeat the same visual. Show the next state instead")
         previous_layout = None
@@ -369,7 +376,12 @@ def directed_code(section, style):
     prompts = Path(__file__).resolve().parents[2] / "prompts"
     shots = (prompts / "shots.py").read_text(encoding="utf-8")
     mixin = ""
-    if kind == "scene" or layout in ("flow", "weave", "relay"):
+    if "technique" in spec:
+        method = spec["technique"]
+        program = TECHNIQUES[method]
+        shots += "\n" + (prompts / f"{program}.py").read_text(encoding="utf-8")
+        mixin = "MotionShots, "
+    elif kind == "scene" or layout in ("flow", "weave", "relay"):
         shots += "\n" + (prompts / "graph.py").read_text(encoding="utf-8")
         mixin = "GraphShots, "
         method = {"route": "path_scene", "cycle": "loop_scene", "scene": "scene"}[kind]

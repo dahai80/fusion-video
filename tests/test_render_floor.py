@@ -179,3 +179,95 @@ def test_alternative_layouts_pass_the_real_renderer(tmp_path, visual, layout):
     check_storyboard({"sections": [item]}, offline=True)
     code = directed_code(Section(lecture_lines=[], animations=[], **item), "explainer")
     render(tmp_path, code)
+
+
+@pytest.mark.parametrize(
+    ("technique", "visual"),
+    [
+        ("journey", {"kind": "route", "labels": ["Warehouse", "Truck", "Shop"], "payload": "parcel"}),
+        ("journey", {"kind": "route", "labels": ["Phone", "Server", "Computer"], "payload": "document"}),
+        (
+            "dispatch",
+            {
+                "kind": "scene",
+                "events": [
+                    {"from": "Gateway", "to": ["Search", "Queue", "Cache", "Database"]},
+                    {"focus": "Cache"},
+                    {"from": ["Search", "Queue", "Cache", "Database"], "to": "Server"},
+                ],
+            },
+        ),
+        ("carousel", {"kind": "cycle", "labels": ["Collect", "Review", "Train", "Deploy"]}),
+        ("mirror", {"kind": "route", "labels": ["Phone", "Computer"], "payload": "touch", "reverse": True}),
+        ("mirror", {"kind": "route", "labels": ["Computer", "Phone"], "payload": "screen"}),
+        ("clocks", {"kind": "compare", "labels": ["A", "B", "C"], "values": [0, 50, 100], "unit": "ms"}),
+        (
+            "difference",
+            {"kind": "compare", "labels": ["A", "B", "C"], "values": [52.6, 82.1, 62], "unit": "%"},
+        ),
+        ("gauge", {"kind": "trend", "labels": ["A", "B", "C", "D"], "values": [120, 0, 0, 82], "unit": "MB"}),
+        ("gauge", {"kind": "compare", "labels": ["A", "B", "C"], "values": [55, 71, 66], "unit": "%"}),
+        (
+            "divide",
+            {"kind": "share", "labels": list("ABCDE"), "values": [0, 0, 0.1, 8.95, 90.95], "unit": "%"},
+        ),
+        ("peel", {"kind": "layers", "labels": ["Interface", "Logic", "Data", "Hardware"]}),
+        ("contact", {"kind": "focus", "icon": "phone", "detail": "Tap a photo", "payload": "image"}),
+        ("anchor", {"kind": "focus", "icon": "screen", "detail": "The original stays on the computer"}),
+        ("memory", {"kind": "focus", "icon": "flash", "detail": "Write to flash memory cells"}),
+        ("memory", {"kind": "focus", "icon": "chip", "detail": "Read from cache"}),
+        ("memory", {"kind": "focus", "icon": "flash", "detail": "Write to storage, then read the data"}),
+        ("pave", {"kind": "squares", "legs": [5, 12]}),
+        ("propagate", {"kind": "focus", "icon": "training", "detail": "Update the parameters"}),
+        ("propagate", {"kind": "focus", "icon": "inference", "detail": "Apply the learned parameters"}),
+        ("attend", {"kind": "focus", "icon": "attention", "detail": "Weigh input positions"}),
+    ],
+)
+def test_actual_choreography(tmp_path, technique, visual):
+    item = {
+        "id": "section_1",
+        "title": "Worked example",
+        "visual": visual,
+        "composition": {"technique": technique},
+    }
+    check_storyboard({"sections": [item]}, offline=True)
+    code = directed_code(Section(lecture_lines=[], animations=[], **item), "explainer")
+    assert "from fvtools" not in code
+    video = cv2.VideoCapture(str(render(tmp_path, code)))
+    try:
+        ok, start = video.read()
+        assert ok
+        frames = {}
+        index = 0
+        while True:
+            ok, frame = video.read()
+            if not ok:
+                break
+            index += 1
+            # A large moving illustration must never enter the reserved heading.
+            assert cv2.absdiff(start[:96], frame[:96]).mean() < 2
+            if index in (10, 17, 37, 48, 55):
+                frames[index] = frame
+            final = frame
+    finally:
+        video.release()
+    if technique == "carousel":
+
+        def wheel(frame):
+            return frame[105:429, :390]
+
+        # Turn back to the very same mounted objects, without cumulative drift.
+        assert cv2.absdiff(wheel(frames[10]), wheel(frames[55])).mean() > 5
+        assert cv2.absdiff(wheel(frames[10]), wheel(final)).mean() < 2
+    if technique == "clocks":
+
+        def change(x, first, last):
+            return cv2.absdiff(
+                frames[first][150:320, x - 85 : x + 85], frames[last][150:320, x - 85 : x + 85]
+            ).mean()
+
+        # Zero stays put. Halfway through, only the longest timer should still run.
+        assert change(180, 17, 48) < 1
+        assert change(427, 17, 37) > 2
+        assert change(427, 37, 48) < 1
+        assert change(674, 37, 48) > 2

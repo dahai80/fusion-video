@@ -68,7 +68,9 @@ scene. Repeat a form only for a meaningful comparison or a continuing action.
 Describe the facts without positions or drawing code. For structured visuals you may add
 an optional section-level "composition": {{"emphasis":"detail"}} next to "visual".
 Use overview for relationships, sequence for the path, detail for a mechanism, result
-for the outcome. Leave composition out when unsure. The renderer chooses a layout.
+for the outcome. You can also give each section an "intent": follow, parallel,
+overview, duration, gap, change, parts, inside, action, return or proof. Choose
+what the viewer should notice. Omit if unsure. The renderer directs the action.
 
 Keep the title specific and readable (up to 14 CJK characters or 7 words), labels up to
 7 CJK characters or 3 words. Write 1-3 short spoken lines per scene. Each line gets
