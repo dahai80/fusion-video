@@ -1,0 +1,126 @@
+{
+    "version": 1,
+    "studio": {
+        "video": {
+            "title": { "zh": "短剧教学", "en": "Teaching Films" },
+            "logic": "code2video",
+            "items": [
+                {
+                    "id": "promo",
+                    "file": "promo-architecture.mp4",
+                    "poster": "posters/promo-architecture.jpg",
+                    "len": 132,
+                    "no": "PROMO",
+                    "tag": "promo",
+                    "zh": "宣传片 — Fusion 系统架构:四层本地优先设计",
+                    "en": "Promo cut — Fusion system architecture, 4 local-first layers"
+                },
+                {
+                    "id": "ep01",
+                    "file": "ep01-stack-flywheel.mp4",
+                    "poster": "posters/ep01-stack-flywheel.jpg",
+                    "len": 120,
+                    "no": "EP 01",
+                    "tag": "series",
+                    "zh": "Apple Silicon 本地优先 AI 技术栈:四层架构与自进化飞轮",
+                    "en": "The Apple Silicon local-first AI stack: 4 layers and the self-improving flywheel"
+                },
+                {
+                    "id": "ep02",
+                    "file": "ep02-overview-nine-surfaces.mp4",
+                    "poster": "posters/ep02-overview-nine-surfaces.jpg",
+                    "len": 162,
+                    "no": "EP 01",
+                    "tag": "series",
+                    "zh": "Fusion 总览:一核九端,从推理引擎到训练器的飞轮",
+                    "en": "Fusion overview — one core, nine surfaces, from inference to trainer"
+                },
+                {
+                    "id": "ep03",
+                    "file": "ep03-architecture-v3.mp4",
+                    "poster": "posters/ep03-architecture-v3.jpg",
+                    "len": 203,
+                    "no": "EP 01",
+                    "tag": "series",
+                    "zh": "Fusion 系统架构:Apple Silicon 上的四层本地优先设计",
+                    "en": "Fusion system architecture — 4 local-first layers on Apple Silicon"
+                },
+                {
+                    "id": "ep04",
+                    "file": "ep04-datacenter-9apps.mp4",
+                    "poster": "posters/ep04-datacenter-9apps.jpg",
+                    "len": 272,
+                    "no": "EP 02",
+                    "tag": "series",
+                    "zh": "把 Mac 变成本地 AI 数据中心:9 个应用全离线运行",
+                    "en": "Turn your Mac into a local AI data center — 9 apps, fully offline"
+                },
+                {
+                    "id": "ep03x",
+                    "file": "ep03x-gateway-one-door.mp4",
+                    "poster": "posters/ep03x-gateway-one-door.jpg",
+                    "len": 64,
+                    "no": "EP 03",
+                    "tag": "series",
+                    "zh": "所有模型的同一扇门:fusion-gateway 统一推理入口",
+                    "en": "One door for every model — fusion-gateway, the unified front door"
+                },
+                {
+                    "id": "ep21",
+                    "file": "ep21-mlx-one-engine.mp4",
+                    "poster": "posters/ep21-mlx-one-engine.jpg",
+                    "len": 156,
+                    "no": "EP 21",
+                    "tag": "series",
+                    "zh": "fusion-mlx 详解:文本、语音、图像、视频的单一引擎",
+                    "en": "fusion-mlx explained — one engine for text, speech, image and video"
+                },
+                {
+                    "id": "ep22",
+                    "file": "ep22-mac-70b.mp4",
+                    "poster": "posters/ep22-mac-70b.jpg",
+                    "len": 158,
+                    "no": "EP 22",
+                    "tag": "series",
+                    "zh": "Mac 怎么跑 70B 模型:本地大模型推理的关键技术",
+                    "en": "How can a Mac run a 70B model — key techniques of local inference"
+                },
+                {
+                    "id": "ep23",
+                    "file": "ep23-mlx-why-fast.mp4",
+                    "poster": "posters/ep23-mlx-why-fast.jpg",
+                    "len": 187,
+                    "no": "EP 23",
+                    "tag": "series",
+                    "zh": "fusion-mlx 为什么快:投机解码、KV 量化与 UMA 缓存",
+                    "en": "fusion-mlx, why it is fast — speculative decoding, KV quant, UMA caching"
+                },
+                {
+                    "id": "ep24",
+                    "file": "ep24-model-picking.mp4",
+                    "poster": "posters/ep24-model-picking.jpg",
+                    "len": 111,
+                    "no": "EP 24",
+                    "tag": "series",
+                    "zh": "本地该跑哪个模型:按任务与内存选型指南",
+                    "en": "Which local model should you run — a picking guide by task and memory"
+                },
+                {
+                    "id": "ep25",
+                    "file": "ep25-ten-minutes.mp4",
+                    "poster": "posters/ep25-ten-minutes.jpg",
+                    "len": 105,
+                    "no": "EP 25",
+                    "tag": "series",
+                    "zh": "十分钟上手:安装、首个对话、接线与微调",
+                    "en": "Up and running in ten minutes — install, first chat, wiring, fine-tuning"
+                }
+            ]
+        },
+        "marketing": {
+            "title": { "zh": "短剧营销", "en": "Marketing Films" },
+            "logic": "cinetic",
+            "items": []
+        }
+    }
+}
