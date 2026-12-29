@@ -42,6 +42,24 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def materials_note():
+    # Uploaded user materials (worker sets FUSION_VIDEO_MATERIALS to colon-
+    # separated absolute paths). Surfaced to the codegen LLM so brand assets
+    # can be composited into scenes via ImageMobject. Empty when unset.
+    raw = os.environ.get("FUSION_VIDEO_MATERIALS", "")
+    paths = [p for p in raw.split(":") if p]
+    if not paths:
+        return ""
+    listing = "\n".join(f"- {p}" for p in paths)
+    print(f"📎 Injecting {len(paths)} uploaded material(s) into codegen prompts")
+    return (
+        "\n\nThe user uploaded these image assets (absolute paths). If and only if one of them "
+        "genuinely helps the explanation or branding, include it with "
+        'ImageMobject("<exact absolute path>") scaled to fit the layout grid. '
+        "Never reference any other file path, and never use these paths as text content:\n" + listing + "\n"
+    )
+
+
 @dataclass
 class Section:
     id: str
@@ -446,6 +464,7 @@ class TeachingVideoAgent:
 
         else:
             code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class, style=self.style)
+        code_gen_prompt += materials_note()
 
         response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
         if response is None:

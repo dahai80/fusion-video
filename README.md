@@ -173,6 +173,15 @@ Look in `src/CASES/FUSION_LOCAL/` or `src/CASES/FUSION_GLM/` under `<index>-<top
   (`deliveries/<studio>/<jobId>.mp4`) and the job row is flipped to
   `delivered`; fusion-site streams them back through an authenticated
   proxy. The VPS holds no media.
+- **Material uploads** (user request 2026-12-29): the studio sheet accepts
+  up to 3 images (5MB each, magic-byte validated) via fusion-site
+  `POST /api/video/uploads`. The worker copies them into the job workspace
+  and uses them per studio: teaching jobs inject the absolute paths into
+  the codegen prompts (`FUSION_VIDEO_MATERIALS`, used via `ImageMobject`);
+  marketing jobs composite the first image onto the film's top-right
+  corner with ffmpeg (deterministic, not delegated to the skill). Hard
+  rule: both copies — workspace and site uploads — are deleted the moment
+  the job reaches a terminal state; site-side orphans are swept after 24h.
 
 The public showcase films (`sample/manifest.json` metadata stays here) have
 their media in the same private repo under `showcase/` — `sample/video/*.mp4`

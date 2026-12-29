@@ -20,6 +20,11 @@ WORKROOT="${FUSION_VIDEO_WORKDIR:-$HOME/.fusion-video-jobs}"
 # they must not live in world-readable /tmp (local users could read films
 # or squat a job dir to swap a decoy mp4 into delivery).
 POLL="${FUSION_VIDEO_POLL:-30}"
+# Material uploads (site POST /api/video/uploads) land next to the site db:
+# data/uploads/<ownerKey>/<file>. They are copied into the job workspace,
+# consumed by the engine, and deleted from BOTH sides on job terminal state
+# (hard requirement, user request 2026-12-29).
+UPLOADS_DIR="$(dirname "$SITE_DB")/uploads"
 
 [ -f "$REPO/.worker.env" ] && . "$REPO/.worker.env"
 
@@ -49,8 +54,75 @@ log_tail() { # last lines of a log, flattened for the ledger error column
     tail -c 400 "$1" 2>/dev/null | tr '\n' ' ' | sed "s/'/''/g" || true
 }
 
-run_teaching() { # run_teaching <jobId> <title>
-    local id="$1" title="$2"
+materials_list() { # materials_list <payloadJson> — safe relative paths, one per line
+    python3 -c "
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for x in (d.get('materials') or []):
+    if isinstance(x, str) and '/' in x and '..' not in x and not x.startswith('/'):
+        print(x)
+" <<<"$1" || true
+}
+
+stage_materials() { # stage_materials <jobId> <payloadJson> — copies site uploads
+                    # into the job workspace; prints the dir, empty when none
+    local id="$1" payload="$2" dir="$WORKROOT/$1/materials"
+    local items
+    items=$(materials_list "$payload")
+    [ -n "$items" ] || return 0
+    mkdir -p "$dir"
+    chmod 700 "$dir"
+    local copied=0 rel src
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        src="$UPLOADS_DIR/$rel"
+        if [ -f "$src" ]; then
+            cp "$src" "$dir/"
+            copied=$((copied + 1))
+        else
+            log "material missing on disk: $rel"
+        fi
+    done <<<"$items"
+    if [ "$copied" -gt 0 ]; then
+        log "staged $copied material(s) for $id"
+        echo "$dir"
+    fi
+}
+
+cleanup_materials() { # cleanup_materials <jobId> <payloadJson> — hard requirement:
+                      # uploaded materials die with the job, both copies
+    local id="$1" payload="$2" rel
+    rm -rf "$WORKROOT/$id/materials"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        rm -f "$UPLOADS_DIR/$rel"
+    done <<<"$(materials_list "$payload")"
+    log "materials for $id deleted (job copy + site uploads)"
+}
+
+overlay_logo() { # overlay_logo <filmPath> <materialsDir> — deterministic brand
+                 # mark: composite the first material onto the top-right
+                 # corner with ffmpeg instead of trusting the skill to do it
+    local film="$1" mdir="$2" out="${1%.*}-logo.mp4" logo
+    logo=$(find "$mdir" -maxdepth 1 -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.webp' \) | sort | head -1)
+    [ -n "$logo" ] || { echo "$film"; return; }
+    if ffmpeg -y -i "$film" -i "$logo" -filter_complex \
+        "[1:v]scale='min(iw*0.12,240)':-1[wm];[0:v][wm]overlay=W-w-40:40" \
+        -c:v libx264 -crf 18 -preset veryfast -c:a copy "$out" \
+        > "${1%.*}-overlay.log" 2>&1 && [ -s "$out" ]; then
+        log "logo composited onto $(basename "$film")"
+        echo "$out"
+    else
+        log "logo overlay failed, delivering unbranded film (see ${1%.*}-overlay.log)"
+        echo "$film"
+    fi
+}
+
+run_teaching() { # run_teaching <jobId> <title> <materialsDir>
+    local id="$1" title="$2" mats="${3:-}"
     local dir="$WORKROOT/$id"
     mkdir -p "$dir"
     chmod 700 "$dir"
@@ -60,6 +132,12 @@ run_teaching() { # run_teaching <jobId> <title>
     # compatible) so gateway metering sees the spend; key comes from
     # FUSION_VIDEO_KEY (.worker.env or login shell env).
     [ -n "${FUSION_VIDEO_KEY:-}" ] || { mark "$id" failed "FUSION_VIDEO_KEY missing (.worker.env)"; return 1; }
+    # Materials reach the Manim codegen prompt as ImageMobject-able absolute
+    # paths (agent.py reads FUSION_VIDEO_MATERIALS).
+    if [ -n "$mats" ]; then
+        export FUSION_VIDEO_MATERIALS="$(find "$mats" -maxdepth 1 -type f | sort | tr '\n' ':' | sed 's/:$//')"
+        log "teaching $id: injecting $(find "$mats" -maxdepth 1 -type f | wc -l | tr -d ' ') material(s)"
+    fi
     log "teaching $id: start pipeline for '$title'"
     local rc=0
     ( cd "$REPO/src" && \
@@ -68,6 +146,7 @@ run_teaching() { # run_teaching <jobId> <title>
         CLAUDE_MODEL="${FUSION_VIDEO_MODEL:-glm-5.3-flash}" \
         sh run_glm_fusion.sh --knowledge_point "$title" --max_concepts 1 \
         > "$dir/engine.log" 2>&1 ) || rc=$?
+    [ -n "$mats" ] && unset FUSION_VIDEO_MATERIALS
     if [ "$rc" -ne 0 ]; then
         mark "$id" failed "engine exit $rc: $(log_tail "$dir/engine.log")"
         return 1
@@ -88,8 +167,8 @@ sync_skill() { # install/refresh the vendored cinetic-studio skill for fusion-co
     log "cinetic-studio skill synced to $dst"
 }
 
-run_marketing() { # run_marketing <jobId> <title> <payloadJson>
-    local id="$1" title="$2" payload="$3"
+run_marketing() { # run_marketing <jobId> <title> <payloadJson> <materialsDir>
+    local id="$1" title="$2" payload="$3" mats="${4:-}"
     local dir="$WORKROOT/$id"
     mkdir -p "$dir"
     chmod 700 "$dir"
@@ -110,6 +189,9 @@ run_marketing() { # run_marketing <jobId> <title> <payloadJson>
     local film
     film=$(find_film "$dir" "$marker")
     [ -n "$film" ] || { mark "$id" failed "cinetic run produced no film (see $dir/agent.log)"; return 1; }
+    if [ -n "$mats" ]; then
+        film=$(overlay_logo "$film" "$mats")
+    fi
     echo "$film"
 }
 
@@ -132,16 +214,20 @@ deliver() { # deliver <jobId> <studio> <filmPath>
 process_one() { # process_one <id> <studio> <title>
     local id="$1" studio="$2" title="$3"
     mark "$id" running
-    local payload film=""
+    local payload film="" mats=""
     payload=$(sqlite3 "$SITE_DB" "select payload from video_jobs where id='$id';")
+    mats=$(stage_materials "$id" "$payload") || true
     if [ "$studio" = "video" ]; then
-        film=$(run_teaching "$id" "$title") || true
+        film=$(run_teaching "$id" "$title" "$mats") || true
     else
-        film=$(run_marketing "$id" "$title" "$payload") || true
+        film=$(run_marketing "$id" "$title" "$payload" "$mats") || true
     fi
     if [ -n "$film" ]; then
-        deliver "$id" "$studio" "$film"
+        deliver "$id" "$studio" "$film" || mark "$id" failed "delivery failed (git push)"
     fi
+    # Hard requirement (user request 2026-12-29): uploaded materials are
+    # deleted as soon as the job reaches a terminal state, success or not.
+    cleanup_materials "$id" "$payload"
 }
 
 process_one_safe() { # crash guard: any unhandled failure leaves the row failed, never running
