@@ -14,6 +14,21 @@ sh src/run_glm_fusion.sh "加载耗时，首次访问 480 ms，再次访问 320 
 
 第一次运行自动选动作。原样再跑，程序优先换一种讲法。上面的耗时可以让三只秒表同时起跑，也可以抽出共同部分比较差值，或用同一只仪表逐项读数。包裹配送可以跟拍货车，也可以逐站展示交接。打开命令给出的 `index.html` 就能对照已成功生成的版本。
 
+## 让物件自己动起来
+
+直接说清谁在动、哪里不动、最后停在哪里。无需选模板或填写坐标。
+
+```sh
+sh src/run_glm_fusion.sh "风车的叶片越转越快，塔身留在原地。"
+sh src/run_glm_fusion.sh "让气球和纸飞机迎面飞来，交错后互换位置。"
+```
+
+配置模型后，它可以画出新物件的部件，安排各自的支点、轨迹和时序。比如给灯塔画出塔身、灯室和光束后，按名称转动光束，让塔身保持不动。一个部件也可以由多层图形组成。只得到短句时，程序从原文恢复能确认的动作。离线模式也能识别常用动作。已有数据、事件和传输方向优先保留。比如输入“请求耗时，首次 480 ms，重试 320 ms。先计时，再看差距。”会用同一组数值先跑秒表，再拆出差值。
+
+程序会检查图层遮挡后的可见面积，预排物件和标签的完整轨迹。相交时优先改道或分时，必要时切镜。遇到线稿、重复色块或缺少细节的物件时，尝试补画。渲染时逐帧核对实际边界，导出前再解码检查。若修复后仍不合格，保留已有成片。检查覆盖几何和动效，陌生物件可能以示意图呈现，仍需核对外形和语义。
+
+想看两种演法时，运行 `sh src/run_glm_fusion.sh --preview --variations 2 --storyboard examples/choreography.json`。在选片页点击拍次查看动作，修复记录见页面和 `review.preview.json` 的 `shot_checks`。示例的折扇和纸飞机均由[分镜数据](examples/choreography.json)绘制，可直接修改。
+
 ## 先在本地预览
 
 安装 Python 3.12、FFmpeg 和 ffprobe，以及 Manim 需要的 Cairo、Pango 等系统依赖。中文字体可用苹方或 Noto Sans CJK SC。在仓库根目录执行以下命令。
@@ -58,6 +73,7 @@ sh src/run_glm_fusion.sh --preview --variations 3 --local "包裹从仓库经配
 
 | 内容 | 分镜类型 | 输入要点 |
 | --- | --- | --- |
+| 自画物件、部件联动、多拍动作 | [`stage`](examples/choreography.json) | 原文中的 1–6 个物件名，`design` 编排一条时间线，`designs` 保存多种演法。详见[动作字段](README.md#author-a-timeline) |
 | 图片、文档、包裹或请求传递 | [`route`](examples/cache.json) | 按传递顺序列出 2–4 站。可用 `track` 横向跟随、`weave` 分步展开、`relay` 逐段特写 |
 | 并行、汇合、回流和局部强调 | [`scene`](examples/compositions.json) | 用事件组合 2–8 个对象。可用 `flow` 全景、`weave` 分步、`relay` 交接 |
 | 性能对比 | [`compare`](examples/compare.json) | 2–4 组名称、数值和同一个单位。横条、竖柱、分格都使用同一零点与尺度 |
@@ -89,7 +105,7 @@ sh src/run_glm_fusion.sh --preview --variations 3 --local "包裹从仓库经配
 ]
 ```
 
-保存的分镜用 `composition.technique` 锁定动作，或用 `composition.layout` 锁定原有构图，两者互斥。默认可省略 `composition` 交给程序选择，也可以用 `emphasis` 提示 `overview` 全貌、`sequence` 顺序、`detail` 细节或 `result` 结果。要锁定构图，填入 `"composition":{"layout":"flow","reveal":"progressive"}`。`flow` 和 `weave` 支持 `progressive` 逐步出现或 `together` 同时出现。各类型可用构图见[英文表格](README.md#write-a-storyboard)。
+保存的分镜可用 `composition.design` 指定从 1 开始的时间线编号、用 `composition.technique` 锁定动作，或用 `composition.layout` 锁定原有构图，三者互斥。默认可省略 `composition` 交给程序选择，也可以用 `emphasis` 提示 `overview` 全貌、`sequence` 顺序、`detail` 细节或 `result` 结果。要锁定构图，填入 `"composition":{"layout":"flow","reveal":"progressive"}`。`flow` 和 `weave` 支持 `progressive` 逐步出现或 `together` 同时出现。各类型可用构图见[英文表格](README.md#write-a-storyboard)。
 
 ## 接入文本模型
 
@@ -100,7 +116,7 @@ sh src/run_glm_fusion.sh --preview --directed-only --knowledge_point "示例数�
 sh src/run_glm_fusion.sh --preview --variations 3 --knowledge_point "网关把请求同时发给搜索和数据库，再把结果汇总到服务器。"
 ```
 
-`--directed-only` 让模型只描述对象、动作和关系。程序负责排版、绘图和动作。单版模型模式去掉此选项后可生成自定义 Python，请在可信隔离环境中运行。高清模式默认向配置的服务发送抽样帧进行视觉复核，纯文本模型可加 `--no_feedback`。自动轮换和多版的视觉复核只记录建议，保持各版内容一致。
+`--directed-only` 接受物件、动作关系和结构化绘图数据。程序检查并执行分镜。单版模型模式去掉此选项后可生成自定义 Python，请在可信隔离环境中运行。高清模式默认向配置的服务发送抽样帧进行视觉复核，纯文本模型可加 `--no_feedback`。自动轮换和多版的视觉复核只记录建议，保持各版内容一致。
 
 本地结果在 `src/CASES/FUSION_LOCAL/`，模型结果在 `src/CASES/FUSION_GLM/`。`composition.json` 记录动作、构图和选择依据。自动轮换的对比页和 `choices.json` 在主题目录下，一次生成多版的对比页在 `variations/` 下。查看 `rendered_storyboard.json` 和 `review.json` 了解实际采用的分镜及检查结果，预览文件名带 `.preview`。自动检查能发现常见的文字重叠、裁切和仅有细线的画面，仍需人工核对事实、动作含义和短暂遮挡。
 

@@ -161,6 +161,8 @@ class TeachingScene(Scene):
 
     def check_frame(self):
         labels = self.check_visible_text()
+        if getattr(self, "_stage_groups", None):
+            self.check_stage()
         if len(self._slots) <= 1:
             self.check_artwork(labels)
 

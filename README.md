@@ -14,6 +14,8 @@ With `GLM_API_KEY` set, this shorthand uses the [configured model](#generate-fro
 
 The first run picks an action that explains the content. Run the same command again to see another interpretation. A latency comparison can start several timers together, isolate the difference by removing their common amount, or take readings on one dial. A delivery can follow a moving truck or show each handoff. Open the printed `index.html` to compare successful versions.
 
+The model can also draw new subjects and animate individual parts. Try `sh src/run_glm_fusion.sh "The moon orbits the planet while the planet rotates slowly."` No template choice is needed. The offline planner can recover common motions from the brief. Use the [timeline example](examples/choreography.json) to see hinged movement, paper folding, collision repair and two ways to explain the same measurements.
+
 ## Start with a local preview
 
 Install Python 3.12, FFmpeg (including ffprobe), and the system dependencies for Manim, Cairo and Pango. For Chinese labels, install PingFang SC, Noto Sans CJK SC or an equivalent supported CJK font. Run these commands from the repository root.
@@ -77,6 +79,41 @@ Single-take model runs without that flag also support custom Manim scenes. This 
 
 The HD wrapper enables vision feedback. Use `--no_feedback` for a text-only model. `--preview` skips vision feedback by default. Use `--use_feedback` to request it. A vision review sends sampled frames to the configured endpoint. IconFinder requires separate settings and is off by default.
 
+## Author a timeline
+
+Free direction is available in the ordinary single-brief workflow. The model can compose simultaneous changes, successive beats and multiple complete interpretations. To edit the result yourself, open the exported JSON. For a working comparison, run `sh src/run_glm_fusion.sh --preview --variations 2 --storyboard examples/choreography.json`.
+
+```json
+[
+  {
+    "title": "A signal crosses the sky",
+    "kind": "stage",
+    "labels": ["Beacon"],
+    "design": {
+      "art": {"Beacon": {
+        "base": ["box", 50, 78, 32, 36, "blue"],
+        "housing": ["oval", 50, 50, 53, 48, "ink"],
+        "beam": ["polygon", [[50, 50], [96, 26], [96, 50]], "amber"],
+        "lamp": ["oval", 50, 50, 17, 17, "paper"]
+      }},
+      "beats": [
+        {"beam": {"pivot": [50, 50], "turn": -70}, "seconds": 1.5},
+        {"Beacon": {"to": [73, 48], "via": [50, 5], "effect": "pulse"}}
+      ]
+    }
+  }
+]
+```
+
+- A stage has 1–6 unique actor names from the brief. Use `design` or an array of up to eight complete `designs`. Each has 1–16 ordered `beats`. A beat maps actor names to simultaneous moves. Its optional `seconds` is 0.25–4 and `ease` is smooth, linear, in or out. Omit stationary actors.
+- The optional `start` and `size` maps set initial positions and relative sizes. The stage and each actor's own artwork use separate coordinates, both measured from the top left at 0,0 to the bottom right at 100,100. The renderer fits actual shapes and text within safe bounds.
+- Use up to 32 layers per actor in back-to-front order. Shapes are box, oval, circle, triangle, diamond, ring or line followed by center x, y, width, height, palette role and optional clockwise degrees. A polygon takes 3–20 vertices and a color. Use `["symbol","parcel",50,50,24]` to include a stock object. Palette roles are ink, blue, teal, amber, coral, mint, violet, ice, paper and slate.
+- Give each part a name as above or use a list of layers. One name can group multiple layers. Move a unique part by name, or use `{"Beacon":{"part":"beam","turn":45}}` to specify its owner. The exported storyboard resolves names to layer numbers for replay.
+- Combine `to` or relative `by`, optional `via` with one or more Bézier controls, clockwise `turn`, `pivot`, `scale`, two-axis `stretch`, `opacity`, `color` and `effect`. Select one or more one-based layers with `part`. Use `parts` for independent changes to disjoint sets of layers. A polygon can animate its `vertices` with the same point count. See [validation rules and effects](src/fvtools/choreography.py).
+- On a structured fact shot, interleave authored movements with up to three different compatible actions, such as `{"show":"clocks"}` then `{"show":"difference"}` for durations. If an insert has no fact view, the renderer adds one so the data or operation survives. A saved `composition.design` selects a timeline by its one-based index.
+
+Before rendering, a visibility check discounts hidden layers, repeated swatches and bare strokes. The planner reserves captions and checks for intersections throughout each segment. It tries repositioning, separated paths or staggered motion before a cut. The scene then checks actual bounds on animated frames and the exporter inspects decoded footage. Repairs appear in the comparison page and `shot_checks` in the review JSON. Failed checks can trigger a conservative rebuild or a compatible alternate. A failed export preserves the prior film. The checks cover geometry and visible movement. Unfamiliar subjects may use symbolic artwork, so review the meaning as well.
+
 ## Write a storyboard
 
 Save a JSON array, or wrap it in an object with `style` and `sections`. IDs default to `section_1`, `section_2` and so on, in order. The full form puts the visual fields inside `visual` and can include `lecture_lines` and `animations`. Narration cues stay off screen.
@@ -88,10 +125,11 @@ Save a JSON array, or wrap it in an object with `style` and `sections`. IDs defa
 ]
 ```
 
-Leave `composition` out for automatic direction. A saved board uses either `composition.technique` for choreography or `composition.layout` for a fixed layout. Older layout pins still use their original renderer. For example, `"composition":{"technique":"clocks"}` requires a comparison in time units. The [motion registry](src/fvtools/motion.py) defines the compatibility rules. The table below lists the fixed layouts. Add `"composition":{"emphasis":"detail"}` alongside `visual` to prefer an overview, sequence, detail or result. Use `"composition":{"layout":"columns"}` to pin a compatible geometry. The [example storyboard](examples/compositions.json) combines a split, a focus change, a join, a measurement and a product interaction.
+Leave `composition` out for automatic direction. A saved board pins one of `composition.design`, `composition.technique` or `composition.layout`. Older layout pins still use their original renderer. For example, `"composition":{"technique":"clocks"}` requires a comparison in time units. The [motion registry](src/fvtools/motion.py) defines the compatibility rules. The table below lists the fixed layouts. Add `"composition":{"emphasis":"detail"}` alongside `visual` to prefer an overview, sequence, detail or result. Use `"composition":{"layout":"columns"}` to pin a compatible geometry. The [example storyboard](examples/compositions.json) combines a split, a focus change, a join, a measurement and a product interaction.
 
 | Kind | Fields | Compatible layouts |
 | --- | --- | --- |
+| `stage` | `labels`, `design` or `designs` | Authored motion |
 | `route` | 2–4 `labels` in travel order. Use `reverse: true` for right-to-left travel. | `track`, `weave`, `relay` |
 | `scene` | 1–12 ordered `events` with 2–8 named participants and optional `icons` | `flow`, `weave`, `relay` |
 | `compare` | 2–4 labels, matching nonnegative `values` and one `unit`. All marks use a shared zero and linear scale. | `bars`, `columns`, `tiles` |

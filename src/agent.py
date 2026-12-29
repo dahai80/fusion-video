@@ -151,6 +151,7 @@ class TeachingVideoAgent:
         self.video_feedbacks = {}
         self.review_status = {}
         self.shot_checks = {}
+        self.design_repairs = {}
         self.layout_fallbacks = {}
         self.render_errors = {}
         self.batch_clips = {}
@@ -193,7 +194,14 @@ class TeachingVideoAgent:
 
             for attempt in range(1, self.max_regenerate_tries + 1):
                 api_func = self._request_api_and_track_tokens
-                prompt = get_prompt_beats(self.learning_topic) if attempt == 1 and not self.use_assets else prompt1
+                prompt = prompt1
+                if attempt == 1 and not self.use_assets:
+                    try:
+                        draft = plan_from_objects(self.learning_topic, [], self.style)
+                    except ValueError:
+                        draft = None
+                    draw = (not draft or any(s["visual"]["kind"] == "stage" for s in draft["sections"]))
+                    prompt = get_prompt_beats(self.learning_topic, draw=draw, draft=draft)
                 response = api_func(prompt, max_tokens=self.max_code_token_length)
                 if response is None:
                     print(f"⚠️ Attempt {attempt} failed, retrying...")
@@ -286,7 +294,7 @@ class TeachingVideoAgent:
                 brief=self.learning_topic,
             )
             if self.directed_only:
-                prompt2 += "\nOnly built-in visuals are available. Never use custom. Do not output code."
+                prompt2 += "\nUse structured visuals or design a stage. Never use custom. Do not output code."
 
             for attempt in range(1, self.max_regenerate_tries + 1):
                 api_func = self._request_api_and_track_tokens
@@ -377,13 +385,19 @@ class TeachingVideoAgent:
             print(f"⚠️ Asset download failed, using original storyboard: {e}")
             return storyboard_data
 
-    def generate_section_code(self, section: Section, attempt: int = 1, feedback_improvements=None) -> str:
+    def generate_section_code(self, section: Section, attempt: int = 1, feedback_improvements=None, *, conservative=False) -> str:
         """Generate Manim code for a single section"""
         code_file = self.output_dir / f"{section.id}.py"
 
         if not feedback_improvements:
-            code = directed_code(section, self.style)
+            repairs = []
+            reason = self.render_errors.get(section.id, "") if conservative else ""
+            static = "FAIL static scene" in reason and reason.count("FAIL") == 1
+            code = directed_code(
+                section, self.style, repairs=repairs, conservative=conservative and not static, restore_motion=static
+            )
             if code is not None:
+                self.design_repairs[section.id] = repairs
                 self.section_codes[section.id] = code
                 code_file.write_text(code, encoding="utf-8")
                 return code
@@ -695,12 +709,22 @@ class TeachingVideoAgent:
                 except Exception as e:
                     print(f"⚠️ {section_id} attempt {regenerate_attempt + 1} raised exception: {str(e)}")
                     continue
+            defects = ("Unreadable label", "No clear path", "Off-stage", "Sparse drawing",
+                       "Overlapping", "Clipped", "Visible render defects", "Text crosses")
+            if directed and not success and "design" in (section.composition or {}):
+                reason = self.render_errors.get(section_id, "")
+                if any(tag in reason for tag in defects):
+                    self.generate_section_code(section, conservative=True)
+                    self.design_repairs[section_id].insert(0, {
+                        "issue": "render", "action": "repair and recheck", "reason": " ".join(reason.splitlines())
+                    })
+                    self.render_errors.pop(section_id, None)
+                    success = self.debug_and_fix_code(section_id, self.max_fix_bug_tries, directed=True)
             if directed and not success:
                 rejected = []
                 for name in self.layout_fallbacks.get(section_id, []):
                     reason = self.render_errors.get(section_id, "")
-                    if not any(tag in reason for tag in ("Unreadable label", "No clear path", "Off-stage",
-                                                         "Overlapping", "Clipped text", "Visible render defects")):
+                    if not any(tag in reason for tag in defects):
                         break
                     rejected.append({**section.composition, "reason": " ".join(reason.splitlines())})
                     print(f"Trying {name} for {section_id} with the same content")
@@ -715,6 +739,8 @@ class TeachingVideoAgent:
                 print(f"❌{self.learning_topic} {section_id} all failed, skipping section")
                 return False
 
+            if self.design_repairs.get(section_id):
+                self.shot_checks.setdefault(section_id, {})["repairs"] = self.design_repairs[section_id]
             if self.use_feedback:
                 for round_number in range(1, self.feedback_rounds + 1):
                     try:
@@ -750,6 +776,7 @@ class TeachingVideoAgent:
             agent = agent_class(**kwargs)
             agent.output_dir = self.output_dir
             agent.layout_fallbacks = self.layout_fallbacks
+            agent.design_repairs = self.design_repairs.copy()
             agent.batch_clips = self.batch_clips
             agent.cut_source = self.cut_source
             if section.id in self.section_codes:
@@ -945,7 +972,7 @@ class TeachingVideoAgent:
                   all((s.visual or {}).get("kind", "custom") != "custom" for s in self.sections))
         plans, options = compose(self.sections, self.style, self.cfg.variations, self.cfg.seed or 0,
                                  brief="" if self.cfg.storyboard_path else self.learning_topic, rotate=rotate)
-        if rotate and len(plans) > 1:
+        if rotate and (len(plans) > 1 or any("design" in (s.composition or {}) for s in plans[0])):
             quality = os.environ.get("C2V_QUALITY", "ql")
             state = next_cut(history, self.sections, self.style, quality, len(plans))
             plans = [preview_selection(plans[state["index"]], options, state.get("choices"))]
@@ -1003,6 +1030,7 @@ class TeachingVideoAgent:
                 if not self.cfg.plan_only:
                     print(f"Rendering variation {i}/{len(plans)}")
                     movie = Path(self._render_take())
+                    take["repairs"] = {key: data["repairs"] for key,data in self.shot_checks.items() if data.get("repairs")}
                     take["movie"] = movie.relative_to(root).as_posix()
                     take["clips"] = [Path(self.section_videos[s.id]).relative_to(root).as_posix() for s in sections]
                     for clip in take["clips"]:

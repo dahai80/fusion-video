@@ -1,4 +1,5 @@
 from .direction import brief_rules, direction, treatment
+from .design import DESIGN_EN, DESIGN_ZH, direct_prompt, fact_prompt
 
 
 def get_prompt1_outline(knowledge_point, duration=None, reference_image_path=None, style=None):
@@ -25,12 +26,15 @@ Return JSON only, following this structure:
 ]}}"""
 
 
-def get_prompt_beats(brief):
+def get_prompt_beats(brief, draw=False, draft=None):
     import re
 
     from .direction import requested_count
 
     count = requested_count(brief)
+    zh = bool(re.search(r"[\u4e00-\u9fff]", brief)) and not re.search(r"英文|英语|in English", brief, re.I)
+    if draft and not draw:
+        return fact_prompt(brief, draft["sections"], zh)
     # Ordinary briefs still need only short nouns and an action. Ask for topology
     # only when reducing a split or join to one ordered list would lose information.
     branching = re.search(r"分支|汇总|汇聚|合流|分头|分发|分流|并发|\b(?:split|branch|merge|join|in parallel)\b", brief, re.I)
@@ -45,20 +49,24 @@ def get_prompt_beats(brief):
 Use the exact names from the brief. A split is {{"from":"A","to":["B","C"]}}.
 A join is {{"from":["B","C"],"to":"D"}}. Only include stated operations.
 No coordinates or code. Return the array alone. Brief: {brief}"""
+    if draw:
+        return direct_prompt(brief, count, zh)
     if re.search(r"[\u4e00-\u9fff]", brief) and not re.search(r"英文|英语|in English", brief, re.IGNORECASE):
         return f"""将下面的内容按原意和原顺序拆为{count or "2至4"}个镜头。只输出JSON数组，每个镜头包含：
 "title"：这一镜发生了什么，不超过12个汉字。
-"objects"：这一镜的关键物件名称数组，按出现顺序，使用原文的2到4个短名词。
+"objects"：这一镜的关键物件名称数组，按出现顺序，使用原文的1到6个短名词。
 "action"：用一句中文说明物件如何变化。不得添加原文没有的数字、原因或结论。
 可选 "intent"：选一个最能讲清这镜的观察重点。跟随物件 follow、并发 parallel、全貌 overview、耗时 duration、差距 gap、变化 change、分配 parts、内部 inside、操作 action、回到起点 return、证明 proof。不确定就省略。
+{DESIGN_ZH}
 原文：{brief}
 请直接输出{count or "2至4"}个镜头的JSON数组，中文。"""
     return f"""Split the following brief into {count or "2 to 4"} shots in the original order.
 Return only a JSON array. Each object contains:
 "title": a short action title.
-"objects": an array of 2 to 4 short nouns from the brief in order of appearance.
+"objects": an array of 1 to 6 short nouns from the brief in order of appearance.
 "action": describe the change in one sentence. Do not add numbers or claims.
 Optional "intent": what should the viewer notice? Pick follow, parallel, overview,
 duration, gap, change, parts, inside, action, return or proof. Omit if unsure.
+{DESIGN_EN}
 Brief: {brief}
 Return only the array of {count or "2 to 4"} shots."""

@@ -188,6 +188,8 @@ def compare_cuts(directory, movie_name, catalog, state):
                     "movie": movie.relative_to(directory).as_posix(),
                     "clips": clips,
                     "storyboard": story.relative_to(directory).as_posix(),
+                    "repairs": {key: value["repairs"] for key,value in report.get("shot_checks",{}).items()
+                                if value.get("repairs")},
                 }
             )
         except (OSError, ValueError, TypeError, KeyError):
