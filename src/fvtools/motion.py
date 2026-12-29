@@ -90,6 +90,29 @@ def infer_intent(text):
     return next((key for key, pattern in CUES if re.search(pattern, text, re.I)), None)
 
 
+def ordered_views(text, visual, layouts):
+    """Read an explicit sequence of explanations of one fact, never a list of view names."""
+    clauses = re.split(r"然后|之后|接着|最后|再(?!次)|\b(?:then|afterwards|followed by|finally)\b", text, flags=re.I)
+    if len(clauses) < 2 or re.search(r"不要|无需|不必|避免|do not|avoid|skip", text, re.I):
+        return []
+    options = sorted(motion_options(visual), key=lambda row: -row[1])
+    names = [name for name, _, _ in options] + list(layouts)
+    views = []
+    for clause in clauses:
+        clause = re.split(r"先(?=看|用|展示|跟|计)|\bfirst\b", clause, flags=re.I)[-1]
+        cue = infer_intent(clause)
+        if re.search(r"秒表|计时|stopwatch|time the", clause, re.I):
+            cue = "duration"
+        elif re.search(r"仪表|读数|dial|gauge", clause, re.I):
+            cue = "change"
+        elif re.search(r"交接|handoff|pass the", clause, re.I):
+            cue = "parallel"
+        name = next((k for k in names if FAMILY.get(k, k) in INTENTS.get(cue, ())), None)
+        if name and name not in views:
+            views.append(name)
+    return [{"show": k} for k in views] if 2 <= len(views) <= 3 else []
+
+
 def model_intent(beat):
     hint = beat.get("intent")
     if isinstance(hint, str):
@@ -186,6 +209,8 @@ def motion_options(visual):
 
 def name_of(spec):
     spec = spec or {}
+    if "design" in spec:
+        return f"design-{spec['design']}"
     return spec.get("technique", spec.get("layout", "custom"))
 
 
@@ -196,6 +221,8 @@ def score_motion(section, style, ranked, brief=""):
         return ranked
     if "technique" in spec:
         return [{"technique": spec["technique"], "score": 100, "reasons": ["saved action"]}]
+    if "design" in spec:
+        return [{"design": spec["design"], "score": 100, "reasons": ["saved timeline"]}]
     ranked.extend(
         {"technique": key, "score": score, "reasons": [why]} for key, score, why in motion_options(visual)
     )
@@ -216,4 +243,7 @@ def score_motion(section, style, ranked, brief=""):
             if family in INTENTS.get(cue, ()):
                 option["score"] += points
                 option["reasons"].append(f"{source}: {cue}")
+    for i, design in enumerate(visual.get("designs", []), 1):
+        description = f"{len(design['beats'])} authored beats in order"
+        ranked.append({"design": i, "score": 240 - i, "reasons": [description]})
     return ranked

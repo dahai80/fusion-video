@@ -92,7 +92,8 @@ def inspect_motion(path, generated=False):
     # Measure decoded frames, not just cut points. Keep intentional reading holds.
     cap = cv2.VideoCapture(str(path))
     fps = cap.get(cv2.CAP_PROP_FPS)
-    previous = None
+    previous = reference = None
+    cumulative_change = False
     frames = changes = blank = longest = end = 0
     filled = wrong_bg = sampled = 0
     kernel = np.ones((4, 4), np.uint8)
@@ -117,6 +118,13 @@ def inspect_motion(path, generated=False):
             if previous is not None:
                 delta = cv2.absdiff(sample, previous)
                 changes += int(np.count_nonzero(delta > 14) > delta.size * 0.001)
+            if reference is None:
+                reference = sample
+            elif not changes and not cumulative_change:
+                # At 60 fps a slow tint or fade may never cross the noise
+                # threshold in one frame. Also check progress since frame 1.
+                delta = cv2.absdiff(sample, reference)
+                cumulative_change = np.count_nonzero(delta > 14) > delta.size * 0.001
             previous = sample
             blank = blank + 1 if max(cv2.meanStdDev(sample)[1].flat) < 2.5 else 0
             if blank > longest:
@@ -127,8 +135,8 @@ def inspect_motion(path, generated=False):
     if not frames:
         findings.append("FAIL no decoded video frames")
     if longest / fps >= 0.35:
-        findings.append(f"FAIL empty frame run from {(end-longest)/fps:.2f}s to {end/fps:.2f}s")
-    if frames / fps >= 2 and not changes:
+        findings.append(f"FAIL empty frame run from {(end - longest) / fps:.2f}s to {end / fps:.2f}s")
+    if (generated or frames / fps >= 2) and not changes and not cumulative_change:
         findings.append("FAIL static scene: no visible state change")
     report = {"frames": frames, "fps": round(fps, 3), "changed_pairs": changes,
               "longest_empty_s": round(longest/fps, 3), "findings": findings}

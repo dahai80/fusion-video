@@ -271,3 +271,184 @@ def test_actual_choreography(tmp_path, technique, visual):
         assert change(427, 17, 37) > 2
         assert change(427, 37, 48) < 1
         assert change(674, 37, 48) > 2
+
+
+def test_summary_stays_visible_while_artwork_moves(tmp_path):
+    visual = {"kind": "compare", "labels": ["A", "B", "C"], "values": [0, 50, 100], "unit": "ms"}
+    section = Section("section_1", "Elapsed time", ["The first clock stops immediately."], [],
+                      visual, {"technique": "clocks"})
+    movie = render(tmp_path, directed_code(section, "explainer"))
+    cap = cv2.VideoCapture(str(movie))
+    try:
+        ok, first = cap.read()
+        assert ok and first[220:360, :225].std() > 15
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            assert cv2.absdiff(first[:, :225], frame[:, :225]).mean() < 2
+    finally:
+        cap.release()
+
+
+def test_stage_checks_real_actor_bounds_at_interior_frames(tmp_path):
+    from fvtools.storyboard import local_document
+
+    spec = {
+        "kind": "stage",
+        "labels": ["Balloon", "Paper plane"],
+        "title": "Crossing paths",
+        "design": {
+            "start": {"Balloon": [20, 50], "Paper plane": [80, 50]},
+            "beats": [{"Balloon": [80, 50], "Paper plane": [20, 50], "seconds": 1.4}],
+        },
+    }
+    item = Section(**local_document([spec])["sections"][0], lecture_lines=[], animations=[])
+    fixes = []
+    code = directed_code(item, "explainer", repairs=fixes)
+    assert any(f["issue"] == "crossing" for f in fixes)
+    movie = render(tmp_path, code)
+    assert inspect_motion(movie, generated=True)["changed_pairs"] > 8
+
+    # Inject a bad interpolation *after* planning. The runtime must also
+    # inspect actual Manim geometry between two fully legal endpoints.
+    fault = code.replace(
+        "drawing.shift([x, y, 0])",
+        "drawing.shift([x, y, 0])\n                if .43 < alpha < .58: drawing.move_to(ORIGIN)",
+    )
+    assert "Overlapping" in render(tmp_path, fault, success=False)
+
+
+def test_standalone_polygon_changes_shape_and_recolors_at_the_same_time(tmp_path):
+    from fvtools.storyboard import local_document
+
+    spec = {
+        "kind": "stage",
+        "labels": ["Leaf"],
+        "title": "Leaf",
+        "design": {
+            "art": {
+                "Leaf": [
+                    ["polygon", [[12, 65], [20, 27], [75, 10], [84, 49], [44, 63]], "teal"],
+                    ["oval", 51, 40, 29, 15, "mint", -24],
+                    ["box", 23, 72, 7, 41, "ink", 29],
+                ]
+            },
+            "beats": [
+                {
+                    "Leaf": {
+                        "parts": [
+                            {
+                                "part": 1,
+                                "vertices": [[21, 62], [35, 18], [83, 13], [82, 51], [48, 66]],
+                                "color": "blue",
+                            },
+                            {"part": 2, "by": [10, 1], "turn": 45},
+                        ]
+                    },
+                    "seconds": 1.3,
+                }
+            ],
+        },
+    }
+    item = Section(**local_document([spec])["sections"][0], lecture_lines=[], animations=[])
+    movie = render(tmp_path, directed_code(item, "explainer"))
+    capture = cv2.VideoCapture(str(movie))
+    ok, first = capture.read()
+    assert ok
+    capture.set(cv2.CAP_PROP_POS_FRAMES, capture.get(cv2.CAP_PROP_FRAME_COUNT) - 2)
+    ok, last = capture.read()
+    capture.release()
+    assert ok and np.mean(cv2.absdiff(first, last)) > 0.9
+
+
+def test_long_identifiers_avoid_actors_and_keep_all_characters(tmp_path):
+    from fvtools.storyboard import local_document
+
+    names = ["W" * 32, "Visible", "M" * 32, "Verbose identifier", "WM" * 16, "Status"]
+    spec = dict(
+        title="Captions",
+        kind="stage",
+        labels=names,
+        design={
+            "start": {k: [50, 50] for k in names},
+            "beats": [{k: {"to": [10 + i * 15, 50], "turn": 90} for i, k in enumerate(names)}],
+        },
+    )
+    item = Section(**local_document([spec])["sections"][0], lecture_lines=[], animations=[])
+    fixes = []
+    code = directed_code(item, "explainer", repairs=fixes)
+    assert any(f["issue"] == "overlap" for f in fixes)
+    assert all(name in code for name in names)
+    render(tmp_path, code)
+
+
+def test_a_faded_part_can_be_revealed_again(tmp_path):
+    from fvtools.storyboard import local_document
+
+    art = [["box", 50, 50, 90, 80, "ink"], ["box", 50, 50, 80, 70, "ice"], ["oval", 50, 50, 50, 50, "coral"]]
+    spec = dict(
+        title="Lens",
+        kind="stage",
+        labels=["Lens"],
+        design={
+            "art": {"Lens": art},
+            "beats": [{"Lens": {"part": 3, "opacity": v}, "seconds": 1} for v in (0, 1)],
+        },
+    )
+    item = Section(**local_document([spec])["sections"][0], lecture_lines=[], animations=[])
+    movie = render(tmp_path, directed_code(item, "explainer"))
+    cap = cv2.VideoCapture(str(movie))
+    try:
+
+        def sample(frame):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
+            ok, image = cap.read()
+            assert ok
+            return image[225:290, 392:458]
+
+        start, hidden, shown = sample(0), sample(19), sample(cap.get(cv2.CAP_PROP_FRAME_COUNT) - 2)
+        assert cv2.absdiff(start, hidden).mean() > 30
+        assert cv2.absdiff(start, shown).mean() < 5
+    finally:
+        cap.release()
+
+
+def test_invisible_action_is_repaired_without_discarding_the_art(tmp_path, monkeypatch):
+    from agent import TeachingVideoAgent, RunConfig
+    from fvtools.storyboard import local_document
+
+    monkeypatch.setenv("C2V_QUALITY", "ql")
+    art = [["box", 50, 50, 90, 80, "ink"], ["box", 50, 50, 80, 70, "ice"], ["oval", 50, 50, 50, 50, "amber"]]
+    spec = dict(
+        title="Recheck",
+        kind="stage",
+        labels=["Gear"],
+        composition={"design": 1},
+        design={"art": {"Gear": art}, "beats": [{"Gear": {"part": 3, "color": "amber"}, "seconds": 1.6}]},
+    )
+    shot = Section(**local_document([spec])["sections"][0], lecture_lines=[], animations=[])
+    job = TeachingVideoAgent(
+        0, "Recheck", tmp_path, RunConfig(use_assets=False, directed_only=True, use_feedback=False)
+    )
+    job.generate_section_code(shot)
+    assert job.render_section(shot)
+    evidence = job.shot_checks[shot.id]
+    assert "FAIL static scene" in evidence["repairs"][0]["reason"]
+    assert evidence["repairs"][-1]["issue"] == "static"
+    assert not evidence["findings"] and evidence["changed_pairs"] > 5
+    assert repr(art) in job.section_codes[shot.id]
+
+
+def test_slow_color_change_is_not_a_static_scene(tmp_path):
+    movie = tmp_path / "gradual.avi"
+    writer = cv2.VideoWriter(str(movie), cv2.VideoWriter_fourcc(*"MJPG"), 60, (320, 180))
+    try:
+        for i in range(180):
+            frame = np.full((180, 320, 3), [254, 242, 224], np.uint8)
+            frame[65:137, 100:198] = [42, 95, i + 25]
+            writer.write(frame)
+    finally:
+        writer.release()
+    evidence = inspect_motion(movie, generated=True)
+    assert evidence["frames"] == 180 and not evidence["findings"]

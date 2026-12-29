@@ -4,8 +4,9 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
-from fvtools.composition import check_composition
-from fvtools.motion import TECHNIQUES, name_of
+from fvtools.choreography import install
+from fvtools.composition import check_composition, allowed_layouts
+from fvtools.motion import TECHNIQUES, name_of, motion_options
 from fvtools.events import actors, check_payload, normalize_scene
 from fvtools.subjects import SUBJECTS, subject_for
 from prompts.direction import requested_count
@@ -54,6 +55,7 @@ NUMBER = re.compile(r"(?<![.\d])[-−+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\
 SHARED_UNIT = re.compile(r"\s*(?:[-–—→,，、/]|->|vs\.?|versus|to|and|or|和|与|到|至)\s*", re.IGNORECASE)
 CHARTS = ("compare", "trend", "share")
 LABEL_LIMITS = {
+    "stage": (1, 6),
     "route": (2, 4),
     "layers": (2, 4),
     "cycle": (3, 4),
@@ -254,7 +256,12 @@ def _validate(doc, expected, brief, offline, style):
             labels = visual["labels"] = [_text(label, "label", 80) for label in labels]
             if kind != "route" and len(set(labels)) != len(labels):
                 raise ValueError(f"{section['id']}: {kind} needs distinct labels")
-            if kind in CHARTS:
+            if kind == "stage":
+                if brief and any(name.casefold() not in brief.casefold() for name in labels):
+                    raise ValueError("Use stage subjects from the brief")
+                if any(len(name) > 32 for name in labels):
+                    raise ValueError("Use short stage names (32 characters or fewer)")
+            elif kind in CHARTS:
                 try:
                     _check_values(visual, len(labels), brief)
                 except ValueError as exc:
@@ -310,6 +317,10 @@ def _validate(doc, expected, brief, offline, style):
                 raise ValueError("focus payload must be image or data")
         else:
             raise ValueError(f"Unknown visual kind. Choose {', '.join(LABEL_LIMITS)}, scene, focus, squares or custom")
+        allowed = (*allowed_layouts(visual), *(name for name, _, _ in motion_options(visual)))
+        install(visual, section, allowed, required=kind == "stage", strict=offline and not brief)
+        section.pop("design", None)
+        section.pop("designs", None)
         check_composition(section.get("composition"), visual)
         signature = (json.dumps(visual, sort_keys=True), name_of(section.get("composition")))
         if signature == previous:
@@ -319,7 +330,7 @@ def _validate(doc, expected, brief, offline, style):
             previous_layout = visual["labels"][::-1] if visual.get("reverse") else visual["labels"]
         previous = signature
     kinds = {s.get("visual", {}).get("kind", "custom") for s in sections}
-    if brief and style == "promo" and not kinds.intersection({"focus", "custom"}):
+    if brief and style == "promo" and not kinds.intersection({"focus", "custom", "stage"}):
         raise ValueError("Promo needs a product close-up. Use focus for an action or result")
     if brief and _needs_compare(brief) and not kinds.intersection({"compare", "trend", "custom"}):
         raise ValueError("The brief asks to compare measurements. Put them in one compare shot")
@@ -345,14 +356,38 @@ def _align_device_route(visual, brief):
         visual.update(labels=[phone, pc], reverse=True)
 
 
-def directed_code(section, style):
-    from prompts import base_class
+def copy_key(text):
+    return re.sub(r"[\s,，。.!！?？:：;；、→]+", "", text.casefold())
 
-    visual = section.visual or {}
-    kind = visual.get("kind", "custom")
-    if kind == "custom":
-        return None
-    spec = getattr(section, "composition", None) or {}
+
+def summary_lines(title, visual, lines, seen=()):
+    # Select whole sentences only: truncating a qualification can reverse a claim.
+    labels = visual.get("labels", [])
+    occupied = {copy_key(item) for item in [title, *labels, "".join(labels), visual.get("detail", "")]}
+    chosen = []
+    occupied.update(seen)
+    budget = 96
+    for line in lines:
+        for sentence in re.split(r"(?<=[。！？])|(?<=[.!?])\s+", line.strip()):
+            text = " ".join(sentence.split())
+            key = copy_key(text)
+            if not key or key in occupied:
+                continue
+            cost = sum(2 if ord(c) > 255 else 1 for c in text)
+            if cost <= min(68, budget):
+                chosen.append(text)
+                occupied.add(key)
+                budget -= cost
+                if len(chosen) == 2:
+                    break
+        if len(chosen) == 2:
+            break
+    return chosen
+
+
+def _fact_action(section, spec):
+    visual = section.visual
+    kind = visual["kind"]
     check_composition(spec, visual)
     layout = spec.get("layout", "auto")
     method = kind
@@ -373,27 +408,54 @@ def directed_code(section, style):
     if kind == "scene":
         icons = {label: visual.get("icons", {}).get(label, subject_for(label)) for label in actors(visual["events"])}
         params.append(f"icons={icons!r}")
-    prompts = Path(__file__).resolve().parents[2] / "prompts"
-    shots = (prompts / "shots.py").read_text(encoding="utf-8")
-    mixin = ""
+    source, mixin = None, None
     if "technique" in spec:
         method = spec["technique"]
-        program = TECHNIQUES[method]
-        shots += "\n" + (prompts / f"{program}.py").read_text(encoding="utf-8")
-        mixin = "MotionShots, "
+        source, mixin = TECHNIQUES[method], "MotionShots"
     elif kind == "scene" or layout in ("flow", "weave", "relay"):
-        shots += "\n" + (prompts / "graph.py").read_text(encoding="utf-8")
-        mixin = "GraphShots, "
+        source, mixin = "graph", "GraphShots"
         method = {"route": "path_scene", "cycle": "loop_scene", "scene": "scene"}[kind]
     elif layout in ("tiles", "mosaic", "ribbon", "strata", "cutaway", "dissection", "balance", "inspect"):
-        shots += "\n" + (prompts / "alternatives.py").read_text(encoding="utf-8")
-        mixin = "VisualOptions, "
-        method = layout
+        source, mixin, method = "alternatives", "VisualOptions", layout
     elif layout == "columns" and any(visual["values"]):
         method = "columns"
     elif kind in ("trend", "share", "cycle"):
-        shots += "\n" + (prompts / "figures.py").read_text(encoding="utf-8")
-        mixin = "FigureShots, "
+        source, mixin = "figures", "FigureShots"
+    return source, mixin, f"self.{method}({', '.join(params)})"
+
+
+def directed_code(section, style, *, repairs=None, conservative=False, restore_motion=False):
+    from prompts import base_class
+    from fvtools.director import compile_design
+
+    visual = section.visual or {}
+    kind = visual.get("kind", "custom")
+    if kind == "custom":
+        return None
+    spec = getattr(section, "composition", None) or {}
+    check_composition(spec, visual)
+    layout = spec.get("layout", "auto")
+    if "design" in spec or kind == "stage":
+        passages, fixes = compile_design(
+            visual, spec.get("design", 1), conservative=conservative, title=section.title
+        )
+        if restore_motion:
+            # A valid channel may have no visible effect (for example,
+            # recoloring a hidden layer). Keep the submitted illustration
+            # and its timing, and emphasize the whole active subject.
+            for passage in passages:
+                if "beats" not in passage:
+                    continue
+                moves = passage["beats"][0]["moves"]
+                actor = next(iter(moves))
+                move = moves[actor]
+                root = {"parts": [move]} if "part" in move else move
+                moves[actor] = dict(root, effect="highlight")
+                fixes.append(dict(issue="static", beat=1, subject=actor, action="highlight"))
+        if repairs is not None:
+            repairs.extend(fixes)
+    else:
+        passages = [None]
     name = section.id.title().replace("_", "") + "Scene"
     title = section.title
     if kind in CHARTS:
@@ -402,17 +464,45 @@ def directed_code(section, style):
             title = head
         if visual.get("illustrative") and not re.search(r"示例|演示|example|illustrati", title, re.IGNORECASE):
             title += "（示例）" if re.search(r"[\u4e00-\u9fff]", title) else " (example)"
+    summary = []
+    if style == "explainer" and kind != "focus":
+        summary = summary_lines(title, visual, section.lecture_lines, getattr(section, "prior_copy", ()))
+    # Preserve full-size artwork for title-only clips, but keep a continuous
+    # reading column across a narrated sequence even on a duplicate-only beat.
+    rail = bool(summary or getattr(section, "prior_copy", ())) and kind != "focus" and style == "explainer"
+    sources, lines = {"shots": "DirectedShots"}, []
+    for passage in passages:
+        if lines:
+            lines.append("self.clear()")
+        if passage is not None and "show" not in passage:
+            source, mixin, action = "stage", "StageShots", f"self.stage({passage!r})"
+        else:
+            step = spec
+            if passage:
+                value = passage["show"]
+                step = {"technique" if value in TECHNIQUES else "layout": value}
+                lines.append(f"self.layout_name = {step.get('layout', 'auto')!r}")
+            source, mixin, action = _fact_action(section, step)
+        if source:
+            sources[source] = mixin
+        lines.append(
+            f"self.setup_layout({title!r}, [], show_title={kind != 'focus'}, rail={rail}, summary={summary!r})"
+        )
+        lines.append(action)
+    prompts = Path(__file__).resolve().parents[2] / "prompts"
+    shots = "\n".join((prompts / f"{file}.py").read_text(encoding="utf-8") for file in sources)
+    bases = ", ".join(reversed(sources.values()))
+    script = "\n        ".join(lines)
     return f"""{shots}
 {base_class}
 
-class {name}({mixin}DirectedShots, TeachingScene):
+class {name}({bases}, TeachingScene):
     promo = {style == "promo"}
     layout_name = {layout!r}
     reveal = {spec.get("reveal", "together")!r}
 
     def construct(self):
-        self.setup_layout({title!r}, [], show_title={kind != "focus"})
-        self.{method}({", ".join(params)})
+        {script}
 """
 
 

@@ -1,10 +1,11 @@
 import json
 import re
 from decimal import Decimal
-from itertools import pairwise
+from itertools import islice, pairwise
 
-from fvtools.composition import GOALS
-from fvtools.motion import model_intent
+from fvtools.acting import propose
+from fvtools.composition import GOALS, allowed_layouts
+from fvtools.motion import model_intent, ordered_views
 from fvtools.events import normalize_scene, path_spans, payload_for, scene_from_brief
 from fvtools.storyboard import (
     COMPARE,
@@ -24,11 +25,19 @@ from prompts.direction import requested_count
 
 def read_json(text):
     # Accept fenced JSON or a leading explanation without evaluating model output.
-    decoder = json.JSONDecoder()
-    for start in re.finditer(r"[\[{]", text):
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("A repeated JSON key would silently drop an action")
+        return result
+
+    decoder = json.JSONDecoder(object_pairs_hook=unique)
+    if not isinstance(text, str):
+        raise ValueError("Expected a JSON response")
+    for start in islice(re.finditer(r"[\[{]", text), 64):
         try:
             value, _ = decoder.raw_decode(text, start.start())
-        except ValueError:
+        except (json.JSONDecodeError, RecursionError):
             continue
         if isinstance(value, (dict, list)):
             return value
@@ -36,6 +45,8 @@ def read_json(text):
 
 
 def outline_document(value, brief):
+    if isinstance(value, dict) and "sections" not in value and "title" in value:
+        value = [value]
     if isinstance(value, list):
         value = {"sections": value}
     if not isinstance(value, dict) or not isinstance(value.get("sections"), list):
@@ -205,6 +216,10 @@ def _events(brief, zh):
                     },
                 )
             )
+        elif set(kinds) <= {"water", "cloud", "rain"} and re.search(
+            r"下落|落下|涟漪|fall\w*|ripple\w*", phrase, re.I
+        ):
+            continue
         elif 2 <= len(kinds) <= 4 and re.search(
             r"从|经由?|传给|传到|发往|→|->|\b(?:from|via|to)\b", phrase, re.IGNORECASE
         ):
@@ -367,6 +382,10 @@ def plan_from_objects(brief, beats, style):
             labels = start["labels"] + end["labels"][1:]
             title = f"从{labels[0]}到{labels[-1]}" if zh else f"{labels[0]} to {labels[-1]}"
             events = [(0, title, dict(start, labels=labels))]
+    if not events and not any(beat.get("events") for beat in beats):
+        events = propose(brief, beats, zh, requested)
+        if events:
+            count = len(events)
     if len(events) != count:
         # For simple named processes the model can supply ordered nouns without any coordinates.
         events = []
@@ -427,7 +446,16 @@ def plan_from_objects(brief, beats, style):
             if intent:
                 sections[-1]["intent"] = intent
         if len(beats) == count:
+            if visual["kind"] != "stage":
+                for key in ("design", "designs"):
+                    if key in beats[i - 1]:
+                        sections[-1][key] = beats[i - 1][key]
             hint = beats[i - 1].get("composition")
             if isinstance(hint, dict) and hint.get("emphasis") in tuple(GOALS):
                 sections[-1]["composition"] = {"emphasis": hint["emphasis"]}
+        if count == 1 and visual["kind"] != "stage":
+            ordered = ordered_views(brief, visual, allowed_layouts(visual))
+            if ordered:
+                sections[-1].pop("designs", None)
+                sections[-1]["design"] = ordered
     return check_storyboard({"sections": sections}, count, brief, style=style)

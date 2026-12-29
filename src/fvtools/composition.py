@@ -7,6 +7,7 @@ from fvtools.motion import FAMILY, TECHNIQUES, motion_options, name_of, score_mo
 
 # A layout describes the reading geometry. The same layout can express several different kinds of facts.
 LAYOUTS = {
+    "stage": (),
     "route": ("track", "weave", "relay"),
     "cycle": ("loop", "flow", "relay"),
     "scene": ("flow", "weave", "relay"),
@@ -55,8 +56,22 @@ def allowed_layouts(visual):
 def check_composition(composition, visual):
     if composition is None:
         return
-    if not isinstance(composition, dict) or not composition.keys() <= {"layout", "emphasis", "reveal", "technique"}:
-        raise ValueError("Composition accepts only layout, emphasis, reveal and technique")
+    if not isinstance(composition, dict) or not composition.keys() <= {
+        "layout",
+        "emphasis",
+        "reveal",
+        "technique",
+        "design",
+    }:
+        raise ValueError("Composition accepts only layout, emphasis, reveal, technique and design")
+    if "design" in composition:
+        index = composition["design"]
+        if (
+            composition.keys() - {"design", "emphasis"}
+            or type(index) is not int
+            or not 1 <= index <= len(visual.get("designs", []))
+        ):
+            raise ValueError("Choose an existing design without a layout or technique")
     if "technique" in composition:
         if "layout" in composition or "reveal" in composition:
             raise ValueError("A saved animation technique owns its stage. Remove the layout and reveal")
@@ -141,6 +156,8 @@ def layout_options(section, style):
 
 def _related(first, second):
     left, right = first.visual or {}, second.visual or {}
+    if any("design" in (s.composition or {}) for s in (first, second)):
+        return False
     # A training/inference comparison is easiest to read on the same network.
     # Explicitly authored shots can still opt into two different treatments.
     if (left.get("kind") == right.get("kind") == "focus"
@@ -179,12 +196,37 @@ def _blocks(sections, ranked):
     return blocks
 
 
-def _arrangements(blocks, count, rotate=False):
+def _motion_keys(sections, blocks):
+    # The first design of a shot need not resemble the first design of the
+    # next. Compare the choreography itself when checking adjacent repetition.
+    keys = {}
+    for position, (indices, _) in enumerate(blocks):
+        visual = sections[indices[0]].visual or {}
+        for index, design in enumerate(visual.get("designs", []), 1):
+            pattern = []
+            for beat in design["beats"]:
+                if "show" in beat:
+                    pattern.append(FAMILY.get(beat["show"], beat["show"]))
+                else:
+                    pattern.append(
+                        tuple(
+                            sorted((move.get("effect", ""), tuple(sorted(move))) for move in beat["moves"].values())
+                        )
+                    )
+            keys[position, f"design-{index}"] = tuple(pattern)
+    return keys
+
+
+def _arrangements(blocks, count, rotate=False, *, keys=None):
     # Keep the best distinct paths for each final layout. This avoids enumerating an exponential product.
     available = prod(len(choices) for _, choices in blocks)
     if count > available:
         raise ValueError(f"Only {available} distinct arrangement(s) available. Reduce --variations or unpin layouts")
     selected = []
+
+    def action(pos, key):
+        return (keys or {}).get((pos, key), key)
+
     for _ in range(count):
         states = {"": [(0, ())]}
         for position, (indices, choices) in enumerate(blocks):
@@ -199,17 +241,25 @@ def _arrangements(blocks, count, rotate=False):
                 used = sum(previous[position] == name for previous in selected)
                 family = FAMILY.get(name, name)
                 similar = family in seen
+                current = action(position, name)
+                actual = FAMILY.get(current, current)
                 paths = []
                 for last, options in states.items():
-                    repeated = name == last
-                    same_family = LAYOUT_FAMILIES.get(last, last) == LAYOUT_FAMILIES.get(name, name)
+                    last = action(position - 1, last)
+                    repeated = current == last
+                    same_family = LAYOUT_FAMILIES.get(last, last) == LAYOUT_FAMILIES.get(current, current)
                     cost = 28 if repeated else 6 if same_family else 0
-                    if FAMILY.get(last, last) == family:
+                    if FAMILY.get(last, last) == actual:
                         cost = max(cost, 32)
                     if similar:
                         cost += 140 * len(indices)
                     for score, path in options:
-                        paths.append((score + weight - cost - 300 * len(indices) * used, (*path, name)))
+                        # Prefer a fresh action over A-B-A when both fit the brief.
+                        # Linked comparisons are already grouped into a single block.
+                        previous = action(position - 2, path[-2]) if len(path) >= 2 else None
+                        echo = FAMILY.get(previous, previous) == actual
+                        total = score + weight - cost - 300 * len(indices) * used
+                        paths.append((total - (24 if echo else 0), (*path, name)))
                 following[name] = sorted(paths, key=lambda pair: -pair[0])[:count]
             states = following
         options = sorted((pair for paths in states.values() for pair in paths), key=lambda pair: -pair[0])
@@ -218,10 +268,10 @@ def _arrangements(blocks, count, rotate=False):
     return selected
 
 
-def _seeded(blocks, ranked, seed):
+def _seeded(blocks, ranked, seed, keys=None):
     # Digit zero always means the choice from the best whole-film plan, even if
     # avoiding adjacent repetition moved it away from the local favorite.
-    preferred = _arrangements(blocks, 1)[0]
+    preferred = _arrangements(blocks, 1, keys=keys)[0]
     result = []
     for (indices, choices), first in zip(blocks, preferred):
         order = [first] + [k for k, _ in sorted(choices, key=lambda pair: -pair[1]) if k != first]
@@ -239,6 +289,8 @@ def select_presentation(section, name):
         return section
     hint = section.composition or {}
     spec = {k: v for k, v in hint.items() if k == "emphasis"}
+    if name.startswith("design-"):
+        return replace(section, composition={**spec, "design": int(name.removeprefix("design-"))})
     if name in TECHNIQUES:
         return replace(section, composition={**spec, "technique": name})
     spec["layout"] = name
@@ -257,14 +309,15 @@ def compose(sections, style, count=1, seed=0, *, brief="", rotate=False):
         options = score_motion(section, style, layout_options(section, style), context)
         ranked.append(sorted(options, key=lambda item: -item["score"]))
     blocks = _blocks(sections, ranked)
+    keys = _motion_keys(sections, blocks)
     if seed:
-        blocks = _seeded(blocks, ranked, seed)
+        blocks = _seeded(blocks, ranked, seed, keys)
     if rotate:
         # Plan only as many cuts as there are distinct ways to act out the
         # most flexible beat. Do not count a new placement as a new action.
         count = max(len({FAMILY.get(name, name) for name, _ in choices}) for _, choices in blocks)
     plans = []
-    for names in _arrangements(blocks, count, rotate=rotate):
+    for names in _arrangements(blocks, count, rotate=rotate, keys=keys):
         result = []
         for (indices, _), name in zip(blocks, names):
             for i in indices:

@@ -1,6 +1,7 @@
 import json
 
 from .direction import brief_rules, direction, treatment
+from .design import DESIGN_EN
 
 
 def get_prompt2_storyboard(outline, reference_image_path=None, style=None, brief=""):
@@ -28,6 +29,14 @@ Outline: {outline}
 One scene per outline section, same order and IDs. Start mid-action. Use the following
 visual forms when they express the actual content. Choose the form separately for each
 scene. Repeat a form only for a meaningful comparison or a continuing action.
+- stage: draw a subject and invent its motion. Supply 1–6 labels copied from the
+  brief and a design. Choose this for new subjects and novel physical interactions.
+  A design may also accompany any structured shot, with its facts kept intact.
+{DESIGN_EN}
+For existing data or process shots you may interleave authored beats with
+{{"show":"clocks"}} then {{"show":"difference"}} for durations, or journey and
+dispatch for a route. Only use compatible actions. Use "designs" for different
+complete timelines of the same shot. Keep the given facts fixed across all of them.
 - route: transfer or process in travel order. Give 2-4 short labels naming the stations.
   Each label names a physical or logical endpoint. Never put a verb such as send, sync,
   click or close between them. Data at rest is a focus shot, not a route. Desktop video
@@ -61,11 +70,11 @@ scene. Repeat a form only for a meaningful comparison or a continuing action.
   network, tool, agent, training, inference, attention, water, rain. Use one concrete detail.
   Fields: kind="focus", icon (string), detail (one short phrase). Use phone or screen for
   a touch/click interaction, code for a code change, disk for a storage action. For a
-  photo set payload="image". For interactions outside these actions use custom.
+  photo set payload="image". For other interactions compose a stage.
 - squares: areas on a right triangle. Supply its two known leg lengths as legs=[a,b].\n- custom: use original Manim choreography for geometry, formulae, algorithms,
   or any idea that needs its own drawing. Shape: {{"kind":"custom"}}.
 
-Describe the facts without positions or drawing code. For structured visuals you may add
+Keep positions inside design. For structured visuals you may add
 an optional section-level "composition": {{"emphasis":"detail"}} next to "visual".
 Use overview for relationships, sequence for the path, detail for a mechanism, result
 for the outcome. You can also give each section an "intent": follow, parallel,
@@ -75,7 +84,7 @@ what the viewer should notice. Omit if unsure. The renderer directs the action.
 Keep the title specific and readable (up to 14 CJK characters or 7 words), labels up to
 7 CJK characters or 3 words. Write 1-3 short spoken lines per scene. Each line gets
 a matching action describing the object, what changes, and where the eye lands.
-Speech is narration only. No slide bullets, no hex colors, no camera moves while reading.
+For explainers, lead lecture_lines with one or two complementary short sentences (96 English characters or 48 Chinese characters total) for the left margin. Explain what changes, without repeating the title, labels or a previous takeaway. Remaining speech is narration only. No slide bullets, no hex colors, no camera moves while reading.
 Use the brief's language, including labels. Do not copy the example content.
 Use exactly one concise spoken sentence per action. Avoid meta commentary, redundant
 paraphrases and technical assumptions. Words for a subject, action and result suffice.

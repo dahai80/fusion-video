@@ -39,7 +39,7 @@ def requested_count(brief):
         n = en[1]
         return int(n) if n.isdigit() else words.index(n) + 1
     zh = re.search(
-        r"(?<![零一两二三四五六七八九十\d])([一两二三四五六七八九十]|\d{1,2})\s*个?\s*(?:小节|章节|场景|镜头|幕)",
+        r"(?<![零一两二三四五六七八九十\d])([一两二三四五六七八九十]|\d{1,2})\s*个?\s*(?:小节|章节|场景|镜头|幕|镜(?!头|片|面|子))",
         brief,
     )
     if zh:

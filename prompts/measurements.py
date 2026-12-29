@@ -22,8 +22,8 @@ class MotionShots:
                 self.plate(0.23, 0.21, self.ink).shift(UP * 1.03),
                 self.plate(0.39, 0.13, self.ink, 0.04).shift(UP * 1.16),
                 Dot(radius=1.0, color=self.ink),
-                Dot(radius=0.94, color=self.paper),
-                Arc(radius=0.77, start_angle=PI / 2, angle=-span, color=self.soft, stroke_width=8),
+                Dot(radius=0.94, color="#C0D9F2" if self._rail_objects else self.paper),
+                Arc(radius=0.77, start_angle=PI / 2, angle=-span, color=self.paper if self._rail_objects else self.soft, stroke_width=8),
             )
             for j in range(31):
                 ray = rotate_vector(UP, -span * j / 30)
