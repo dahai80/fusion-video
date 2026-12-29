@@ -65,3 +65,6 @@ src/CASES/
 src/media/
 src/assets/icon/
 *.log
+
+# local-only Claude Code guidance (not published)
+CLAUDE.md
