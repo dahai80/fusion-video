@@ -38,7 +38,9 @@ cd "$SRC"
 
 # GLM endpoint (OpenAI protocol via LiteLLM). Key comes from env, never stored here.
 : "${GLM_API_KEY:?Set GLM_API_KEY before running}"
-export CLAUDE_BASE_URL="${CLAUDE_BASE_URL:-https://47.104.200.186/v1}"
+# Default to the local fusion-gateway so prompts and Critic frames stay on
+# this machine; point CLAUDE_BASE_URL elsewhere only deliberately.
+export CLAUDE_BASE_URL="${CLAUDE_BASE_URL:-http://127.0.0.1:11432/v1}"
 export CLAUDE_API_KEY="$GLM_API_KEY"
 export CLAUDE_MODEL="${CLAUDE_MODEL:-glm-5.3-flash}"
 
