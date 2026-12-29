@@ -79,7 +79,7 @@ run_marketing() { # run_marketing <jobId> <title> <payloadJson>
     log "marketing $id: start cinetic run for '$title'"
     local rc=0
     ( cd "$dir" && fusion-code -p "$title. ${brief} Use the cinetic-studio skill to produce one finished film in this directory." \
-        --permission-mode bypassPermissions --max-duration 3600 \
+        --permission-mode bypassPermissions --max-duration 7200 \
         > "$dir/agent.log" 2>&1 ) || rc=$?
     if [ "$rc" -ne 0 ]; then
         mark "$id" failed "cinetic exit $rc: $(log_tail "$dir/agent.log")"
