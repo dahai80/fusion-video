@@ -3,9 +3,15 @@ import time
 import random
 import os
 import base64
+import httpx
 from openai import OpenAI
 import json
 import pathlib
+
+
+# Local gateway traffic must bypass any ambient proxy settings (system/env);
+# proxies on loopback break connections to 127.0.0.1 endpoints.
+_DIRECT_HTTP = httpx.Client(trust_env=False, timeout=600.0)
 
 
 # Read and cache once
@@ -26,7 +32,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=3):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     model_name = cfg("claude", "model", "claude-4-opus")
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = OpenAI(base_url=base_url, api_key=api_key, http_client=_DIRECT_HTTP)
 
     if log_id is None:
         log_id = generate_log_id()
@@ -72,7 +78,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     model_name = cfg("claude", "model", "claude-4-opus")
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = OpenAI(base_url=base_url, api_key=api_key, http_client=_DIRECT_HTTP)
 
     if log_id is None:
         log_id = generate_log_id()
@@ -1075,7 +1081,7 @@ def request_glm_video_img(
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     model_name = cfg("claude", "model", "claude-4-opus")
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = OpenAI(base_url=base_url, api_key=api_key, http_client=_DIRECT_HTTP)
 
     if log_id is None:
         log_id = generate_log_id()

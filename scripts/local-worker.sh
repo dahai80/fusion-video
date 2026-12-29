@@ -5,10 +5,10 @@
 #
 #   scripts/local-worker.sh [--once]
 #
-# Required for teaching jobs: GLM_API_KEY (put it in .worker.env next to this
-# script, gitignored). Marketing jobs run the cinetic-studio skill through
-# the claude CLI. Token metering moves to fusion-gateway via #999; until it
-# lands, usage is only logged, never metered here.
+# Required for teaching jobs: FUSION_VIDEO_KEY (put it in .worker.env next to
+# this script, gitignored, or export it in the login shell). LLM calls go
+# through the local fusion-gateway :11432 (model glm-5.3-flash). Marketing
+# jobs run the cinetic-studio skill through the claude CLI.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -20,33 +20,50 @@ POLL="${FUSION_VIDEO_POLL:-30}"
 
 [ -f "$REPO/.worker.env" ] && . "$REPO/.worker.env"
 
-log() { echo "[worker $(date +%H:%M:%S)] $*"; }
+log() { echo "[worker $(date +%H:%M:%S)] $*" >&2; }
 
-mark() { # mark <jobId> <status> [error]
+mark() { # mark <jobId> <status> [error] — never overwrite a delivered row
     local id="$1" status="$2" err="${3:-}"
-    sqlite3 "$SITE_DB" "update video_jobs set status='$status', error='$(echo "$err" | sed "s/'/''/g")', updated_at=datetime('now') where id='$id';"
+    sqlite3 "$SITE_DB" "update video_jobs set status='$status', error='$(echo "$err" | sed "s/'/''/g")', updated_at=datetime('now') where id='$id' and status!='delivered';"
 }
 
 pick_jobs() { # rows: id|studio|title
     sqlite3 "$SITE_DB" "select id, studio, title from video_jobs where status='queued' order by created_at;"
 }
 
-find_film() { # newest non-trivial video under a directory
-    find "$1" -type f \( -name '*.mp4' -o -name '*.mov' \) -size +1M -print0 2>/dev/null \
+find_film() { # find_film <dir> <markerFile> — newest non-trivial video NEWER than marker
+    find "$1" -type f \( -name '*.mp4' -o -name '*.mov' \) -size +100k -newer "$2" -print0 2>/dev/null \
         | xargs -0 ls -t 2>/dev/null | head -1
+}
+
+log_tail() { # last lines of a log, flattened for the ledger error column
+    tail -c 400 "$1" 2>/dev/null | tr '\n' ' ' | sed "s/'/''/g" || true
 }
 
 run_teaching() { # run_teaching <jobId> <title>
     local id="$1" title="$2"
     local dir="$WORKROOT/$id"
     mkdir -p "$dir"
-    [ -n "${GLM_API_KEY:-}" ] || { mark "$id" failed "GLM_API_KEY missing (.worker.env)"; return 1; }
+    local marker="$dir/.start"
+    touch "$marker"
+    # LLM traffic goes through the LOCAL fusion-gateway (:11432, OpenAI-
+    # compatible) so gateway metering sees the spend; key comes from
+    # FUSION_VIDEO_KEY (.worker.env or login shell env).
+    [ -n "${FUSION_VIDEO_KEY:-}" ] || { mark "$id" failed "FUSION_VIDEO_KEY missing (.worker.env)"; return 1; }
     log "teaching $id: start pipeline for '$title'"
-    ( cd "$REPO/src" && GLM_API_KEY="$GLM_API_KEY" \
+    local rc=0
+    ( cd "$REPO/src" && \
+        GLM_API_KEY="$FUSION_VIDEO_KEY" \
+        CLAUDE_BASE_URL="${FUSION_VIDEO_BASE_URL:-http://127.0.0.1:11432/v1}" \
+        CLAUDE_MODEL="${FUSION_VIDEO_MODEL:-glm-5.3-flash}" \
         sh run_glm_fusion.sh --knowledge_point "$title" --max_concepts 1 \
-        > "$dir/engine.log" 2>&1 ) || true
+        > "$dir/engine.log" 2>&1 ) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        mark "$id" failed "engine exit $rc: $(log_tail "$dir/engine.log")"
+        return 1
+    fi
     local film
-    film=$(find_film "$REPO/src/CASES")
+    film=$(find_film "$REPO/src/CASES" "$marker")
     [ -n "$film" ] || { mark "$id" failed "engine produced no film (see $dir/engine.log)"; return 1; }
     echo "$film"
 }
@@ -55,14 +72,21 @@ run_marketing() { # run_marketing <jobId> <title> <payloadJson>
     local id="$1" title="$2" payload="$3"
     local dir="$WORKROOT/$id"
     mkdir -p "$dir"
+    local marker="$dir/.start"
+    touch "$marker"
     local brief
     brief=$(python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('detail') or '')" <<<"$payload" 2>/dev/null || echo "")
     log "marketing $id: start cinetic run for '$title'"
+    local rc=0
     ( cd "$dir" && claude -p "$title. ${brief} Use the cinetic-studio skill to produce one finished film in this directory." \
         --permission-mode bypassPermissions --max-turns 60 \
-        > "$dir/agent.log" 2>&1 ) || true
+        > "$dir/agent.log" 2>&1 ) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        mark "$id" failed "cinetic exit $rc: $(log_tail "$dir/agent.log")"
+        return 1
+    fi
     local film
-    film=$(find_film "$dir")
+    film=$(find_film "$dir" "$marker")
     [ -n "$film" ] || { mark "$id" failed "cinetic run produced no film (see $dir/agent.log)"; return 1; }
     echo "$film"
 }
@@ -70,6 +94,7 @@ run_marketing() { # run_marketing <jobId> <title> <payloadJson>
 deliver() { # deliver <jobId> <studio> <filmPath>
     local id="$1" studio="$2" film="$3"
     local dest="deliveries/$studio/$id.${film##*.}"
+    mkdir -p "$MEDIA_DIR/deliveries/$studio"
     cp "$film" "$MEDIA_DIR/$dest"
     git -C "$MEDIA_DIR" add "$dest"
     git -C "$MEDIA_DIR" -c user.name=fusion-worker -c user.email=worker@fusion.local \
@@ -94,6 +119,11 @@ process_one() { # process_one <id> <studio> <title>
     fi
 }
 
+process_one_safe() { # crash guard: any unhandled failure leaves the row failed, never running
+    local id="$1"
+    process_one "$@" || mark "$id" failed "worker crashed while processing this job"
+}
+
 main() {
     [ -d "$MEDIA_DIR/.git" ] || { echo "fusion-media clone missing at $MEDIA_DIR" >&2; exit 1; }
     [ -f "$SITE_DB" ] || { echo "site db missing at $SITE_DB" >&2; exit 1; }
@@ -102,7 +132,7 @@ main() {
         if [ -n "$jobs" ]; then
             while IFS='|' read -r id studio title; do
                 [ -n "$id" ] || continue
-                process_one "$id" "$studio" "$title"
+                process_one_safe "$id" "$studio" "$title"
             done <<<"$jobs"
         fi
         [ "${1:-}" = "--once" ] && { log "once mode: queue drained"; break; }
