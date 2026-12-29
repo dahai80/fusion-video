@@ -174,6 +174,11 @@ Look in `src/CASES/FUSION_LOCAL/` or `src/CASES/FUSION_GLM/` under `<index>-<top
   `delivered`; fusion-site streams them back through an authenticated
   proxy. The VPS holds no media.
 
+The public showcase films (`sample/manifest.json` metadata stays here) have
+their media in the same private repo under `showcase/` — `sample/video/*.mp4`
+is intentionally empty in a fresh clone; fusion-site serves showcase media
+through its public `/api/video/media/showcase/...` channel.
+
 Run modes: `scripts/local-worker.sh` (poll loop) or `--once` (drain and exit).
 
 ## Changes vs upstream
