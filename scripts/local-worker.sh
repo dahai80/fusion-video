@@ -68,12 +68,23 @@ run_teaching() { # run_teaching <jobId> <title>
     echo "$film"
 }
 
+sync_skill() { # install/refresh the vendored cinetic-studio skill for fusion-code
+    local src="$REPO/skills/cinetic-studio"
+    local dst="$HOME/.fusion-code/skills/cinetic-studio"
+    [ -d "$src" ] || { log "vendored cinetic-studio skill missing at $src"; return 1; }
+    mkdir -p "$(dirname "$dst")"
+    rm -rf "$dst"
+    cp -R "$src" "$dst"
+    log "cinetic-studio skill synced to $dst"
+}
+
 run_marketing() { # run_marketing <jobId> <title> <payloadJson>
     local id="$1" title="$2" payload="$3"
     local dir="$WORKROOT/$id"
     mkdir -p "$dir"
     local marker="$dir/.start"
     touch "$marker"
+    sync_skill || { mark "$id" failed "cinetic-studio skill missing"; return 1; }
     local brief
     brief=$(python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('detail') or '')" <<<"$payload" 2>/dev/null || echo "")
     log "marketing $id: start cinetic run for '$title'"

@@ -156,6 +156,26 @@ Look in `src/CASES/FUSION_LOCAL/` or `src/CASES/FUSION_GLM/` under `<index>-<top
 - If a shot fails, use its ID and diagnostic to shorten the label, separate the subjects, correct the unit, or divide a crowded sequence into more shots. A local board must supply its own facts. A generated chart checks values against the brief, with no implicit unit conversion.
 - Layout checks cover reserved regions, measured typography and the bounds of visible Manim text at every animation update and hold. Separate pixel samples check the background and filled area away from the heading. Occlusion by arbitrary shapes, text baked into images and semantic errors can still escape detection. Inspect the final cut for timing and factual accuracy.
 
+## Studio worker (fusion-site video studio)
+
+`scripts/local-worker.sh` consumes the fusion-site `video_jobs` ledger:
+
+- **teaching jobs** run the Code2Video pipeline with LLM calls through the
+  local fusion-gateway (`:11432`, OpenAI-compatible, model from
+  `FUSION_VIDEO_MODEL`, default `glm-5.3-flash`); the key comes from
+  `FUSION_VIDEO_KEY` in `.worker.env` (gitignored) or the login shell.
+- **marketing jobs** run the `cinetic-studio` skill through the
+  `fusion-code` CLI. The skill is vendored at `skills/cinetic-studio/`
+  (see `skills/VENDORED.md` for the upstream pin and update procedure) and
+  synced into `~/.fusion-code/skills/` before each run — no external skill
+  install is needed at runtime.
+- Finished films are pushed to the private `dahai80/fusion-media` repo
+  (`deliveries/<studio>/<jobId>.mp4`) and the job row is flipped to
+  `delivered`; fusion-site streams them back through an authenticated
+  proxy. The VPS holds no media.
+
+Run modes: `scripts/local-worker.sh` (poll loop) or `--once` (drain and exit).
+
 ## Changes vs upstream
 
 - The Fusion entry point supports an OpenAI-compatible provider, optional vision feedback and optional assets. Compact plans can use the [visual library](prompts/shots.py) without a code-generation call. Custom scenes retain the Planner, Coder and Critic path.
