@@ -232,6 +232,7 @@ def get_output_dir(idx, knowledge_point, base_dir, get_safe_name=False):
 
 def eva_video_list(knowledge_points, base_dir):
 
+    from fvtools.presentations import latest_cut
     from prompts.direction import treatment
 
     video_list = []
@@ -241,8 +242,9 @@ def eva_video_list(knowledge_points, base_dir):
         # mp4 filename must be safe, the same
         mp4_name = f"{safe_name}.mp4"
         current = folder.with_name(f"{folder.name}--{treatment(kp)}")
-        candidates = (current / mp4_name, current / f"{safe_name}.preview.mp4", folder / mp4_name)
-        mp4_path = next((path for path in candidates if path.is_file()), folder / mp4_name)
+        candidates = (latest_cut(current, safe_name), current / mp4_name,
+                      current / f"{safe_name}.preview.mp4", folder / mp4_name)
+        mp4_path = next((path for path in candidates if path and path.is_file()), folder / mp4_name)
         video_list.append({"path": str(mp4_path), "knowledge_point": kp})
     return video_list
 

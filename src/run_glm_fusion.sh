@@ -15,6 +15,18 @@ for tool in ffmpeg ffprobe; do
   command -v "$tool" >/dev/null || { echo "Install $tool and put it on PATH." >&2; exit 1; }
 done
 export C2V_QUALITY="${C2V_QUALITY:-qh}"
+# One quoted brief is enough. Keep explicit source flags authoritative.
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    -*) ;;
+    *)
+      if [ -n "${GLM_API_KEY:-}" ]; then
+        set -- --directed-only --knowledge_point "$1"
+      else
+        set -- --local "$1"
+      fi ;;
+  esac
+fi
 FEEDBACK=--use_feedback
 for arg in "$@"; do
   case "$arg" in

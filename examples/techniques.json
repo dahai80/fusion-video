@@ -1,0 +1,100 @@
+[
+  {
+    "title": "从仓库到门店",
+    "kind": "route",
+    "labels": ["仓库", "配送车", "门店"],
+    "payload": "parcel"
+  },
+  {
+    "title": "加载耗时",
+    "kind": "compare",
+    "labels": ["首次加载", "再次打开", "命中缓存"],
+    "values": [480, 320, 82],
+    "unit": "ms",
+    "illustrative": true
+  },
+  {
+    "title": "一条请求，两路查询",
+    "kind": "scene",
+    "events": [
+      {"from": "手机", "to": "网关"},
+      {"from": "网关", "to": ["搜索", "数据库"]},
+      {"focus": "搜索"},
+      {"from": ["搜索", "数据库"], "to": "服务器"}
+    ]
+  },
+  {
+    "title": "打开照片",
+    "kind": "focus",
+    "icon": "phone",
+    "detail": "点按缩略图，放大照片",
+    "payload": "image"
+  },
+  {
+    "title": "各端请求占比",
+    "kind": "share",
+    "labels": ["手机", "电脑", "平板", "其他"],
+    "values": [48, 33, 16, 3],
+    "unit": "%",
+    "illustrative": true
+  },
+  {
+    "title": "逐周耗时",
+    "kind": "trend",
+    "labels": ["第一周", "第二周", "第三周", "第四周", "第五周", "第六周"],
+    "values": [91, 74, 79, 56, 50, 42],
+    "unit": "ms",
+    "illustrative": true
+  },
+  {
+    "title": "软件分层",
+    "kind": "layers",
+    "labels": ["显示层", "交互层", "服务层", "存储层"]
+  },
+  {
+    "title": "直角三角形的面积关系",
+    "kind": "squares",
+    "legs": [3, 4]
+  },
+  {
+    "title": "从采集到上线的循环",
+    "kind": "cycle",
+    "labels": ["采集", "复核", "训练", "部署"]
+  },
+  {
+    "title": "缓存命中",
+    "kind": "focus",
+    "icon": "chip",
+    "detail": "从缓存读取数据"
+  },
+  {
+    "title": "桌面传到手机",
+    "kind": "route",
+    "labels": ["电脑", "手机"],
+    "payload": "screen"
+  },
+  {
+    "title": "触控返回电脑",
+    "kind": "route",
+    "labels": ["手机", "电脑"],
+    "payload": "touch"
+  },
+  {
+    "title": "训练",
+    "kind": "focus",
+    "icon": "training",
+    "detail": "更新模型参数"
+  },
+  {
+    "title": "推理",
+    "kind": "focus",
+    "icon": "inference",
+    "detail": "使用已有参数计算输出"
+  },
+  {
+    "title": "注意力机制",
+    "kind": "focus",
+    "icon": "attention",
+    "detail": "不同位置的权重不同"
+  }
+]

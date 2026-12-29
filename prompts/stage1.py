@@ -46,16 +46,19 @@ Use the exact names from the brief. A split is {{"from":"A","to":["B","C"]}}.
 A join is {{"from":["B","C"],"to":"D"}}. Only include stated operations.
 No coordinates or code. Return the array alone. Brief: {brief}"""
     if re.search(r"[\u4e00-\u9fff]", brief) and not re.search(r"英文|英语|in English", brief, re.IGNORECASE):
-        return f"""将下面的内容按原意和原顺序拆为{count or "2至4"}个镜头。只输出JSON数组，每个镜头有三个字段：
+        return f"""将下面的内容按原意和原顺序拆为{count or "2至4"}个镜头。只输出JSON数组，每个镜头包含：
 "title"：这一镜发生了什么，不超过12个汉字。
 "objects"：这一镜的关键物件名称数组，按出现顺序，使用原文的2到4个短名词。
 "action"：用一句中文说明物件如何变化。不得添加原文没有的数字、原因或结论。
+可选 "intent"：选一个最能讲清这镜的观察重点。跟随物件 follow、并发 parallel、全貌 overview、耗时 duration、差距 gap、变化 change、分配 parts、内部 inside、操作 action、回到起点 return、证明 proof。不确定就省略。
 原文：{brief}
 请直接输出{count or "2至4"}个镜头的JSON数组，中文。"""
     return f"""Split the following brief into {count or "2 to 4"} shots in the original order.
-Return only a JSON array. Each object has three fields:
+Return only a JSON array. Each object contains:
 "title": a short action title.
 "objects": an array of 2 to 4 short nouns from the brief in order of appearance.
 "action": describe the change in one sentence. Do not add numbers or claims.
+Optional "intent": what should the viewer notice? Pick follow, parallel, overview,
+duration, gap, change, parts, inside, action, return or proof. Omit if unsure.
 Brief: {brief}
 Return only the array of {count or "2 to 4"} shots."""

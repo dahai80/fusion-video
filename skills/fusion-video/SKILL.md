@@ -22,7 +22,9 @@ Use `C2V_STYLE=auto` by default. A product promo leads with an action. An explai
 
 ## Preview and export
 
-Start with automatic composition for any model. For a choice of treatments run `--preview --variations 3` on a single brief or board. Use the local comparison page to choose shots and export the mixed JSON. Keep linked return trips together. Use the saved JSON with `--storyboard` for HD. A specific `composition.layout` locks that shot. Use `composition.emphasis` for a softer preference of `overview`, `sequence`, `detail` or `result`. A seed reproduces a cut from a fixed plan.
+Start with one quoted brief, for example `sh src/run_glm_fusion.sh "A parcel moves from the warehouse via a truck to the shop."`. This uses structured model direction when `GLM_API_KEY` is configured and local recognition otherwise. Use `--local` to require offline operation. Keep the sky-blue background. Let the generator choose motion and layout. If useful, describe what changes in the shot and which relationship matters. A missing model intent is fine.
+
+Repeat the same request for another compatible action. Automatic reruns keep previous versions on a comparison page in the topic directory. A preview followed by its HD render keeps the actual preview decisions. Use `--seed 0` to repeat the recommended cut. Leave `last_cut.json` in place. Only successful renders advance it. See `examples/techniques.json` for a board with no manual direction. For a choice of treatments run `--preview --variations 3` on a single brief or board. Use the local comparison page to choose shots and export the mixed JSON. Keep return trips and linked training/inference comparisons together. Use the saved JSON with `--storyboard` for HD. A saved shot may pin either `composition.technique` or `composition.layout`. Preserve these on replay. Use `composition.emphasis` for a softer preference of `overview`, `sequence`, `detail` or `result`. A seed reproduces a cut from a fixed plan.
 
 ```sh
 sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/compositions.json

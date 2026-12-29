@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from agent import RunConfig, Section, TeachingVideoAgent
-from fvtools.composition import compose, linked_groups
+from fvtools.composition import compose, layout_options, linked_groups
+from fvtools.motion import name_of
 from fvtools.events import actors, normalize_scene
 from fvtools.planner import plan_from_objects
 from fvtools.presentations import plan_catalog, publish_comparison
@@ -28,8 +29,8 @@ def shots(data):
     ]
 
 
-def layouts(plan):
-    return tuple(s.composition["layout"] for s in plan)
+def presentations(plan):
+    return tuple(name_of(s.composition) for s in plan)
 
 
 def test_plan_once_choose_three_distinct_views_per_shot_and_replay():
@@ -37,10 +38,11 @@ def test_plan_once_choose_three_distinct_views_per_shot_and_replay():
     before = json.dumps([vars(s) for s in original])
     plans, choices = compose(original, "explainer", 3)
     assert len(plans) == 3
-    assert layouts(plans[0]) == ("flow", "columns", "inspect")
-    assert choices["section_1"][0]["reasons"] == ["make parallel branches legible"]
+    assert presentations(plans[0]) == ("dispatch", "clocks", "closeup")
+    assert choices["section_1"][0]["technique"] == "dispatch"
+    assert choices["section_1"][1]["reasons"] == ["make parallel branches legible"]
     for i, group in enumerate(zip(*plans)):
-        assert len({s.composition["layout"] for s in group}) == 3
+        assert len({name_of(s.composition) for s in group}) == 3
         assert all(s.visual == original[i].visual for s in group)
         for section in group:
             code = directed_code(section, "explainer")
@@ -49,7 +51,7 @@ def test_plan_once_choose_three_distinct_views_per_shot_and_replay():
     assert before == json.dumps([vars(s) for s in original])
     for take, plan in zip(plan_catalog(plans, choices, "explainer", 0)["takes"], plans):
         replay, _ = compose(shots(take), "explainer", seed=22)
-        assert layouts(replay[0]) == layouts(plan)
+        assert presentations(replay[0]) == presentations(plan)
 
 
 def test_plan_ranks_the_whole_sequence_and_accepts_direction():
@@ -57,13 +59,13 @@ def test_plan_ranks_the_whole_sequence_and_accepts_direction():
     second = dict(first, title="Memory", unit="MB", values=[6, 3])
     items = shots([first, second])
     plans, _ = compose(items, "explainer", 9)
-    assert len({layouts(plan) for plan in plans}) == 9
-    assert len(set(layouts(plans[0]))) == 2
+    assert len({presentations(plan) for plan in plans}) == 9
+    assert len(set(presentations(plans[0]))) == 2
     for seed in (0, 1, 72):
         assert compose(items, "promo", 3, seed) == compose(items, "promo", 3, seed)
-    assert len({layouts(compose(items, "promo", seed=i)[0][0]) for i in range(9)}) == 9
+    assert len({presentations(compose(items, "promo", seed=i)[0][0]) for i in range(9)}) == 9
     pinned = replace(items[0], composition={"layout": "columns"})
-    assert layouts(compose([pinned], "promo", seed=88)[0][0]) == ("columns",)
+    assert presentations(compose([pinned], "promo", seed=88)[0][0]) == ("columns",)
     with pytest.raises(ValueError, match="Only 1 distinct"):
         compose([pinned], "explainer", 2)
 
@@ -85,14 +87,18 @@ def test_plan_ranks_the_whole_sequence_and_accepts_direction():
 def test_content_ranks_compatible_geometries(visual, winner):
     item = shots([{"title": "Subject", **visual}])
     plans, _ = compose(item, "explainer", 3)
-    assert layouts(plans[0]) == (winner,)
-    assert len({layouts(plan) for plan in plans}) == 3
+    # An animation may outrank every layout. Retain the geometry ranking
+    # separately, including the fallback for very long names.
+    geometries = layout_options(item[0], "explainer")
+    assert max(geometries, key=lambda o: o["score"])["layout"] == winner
+    assert len(geometries) == 3
+    assert len({presentations(plan) for plan in plans}) == 3
 
 
 def test_shared_zero_never_becomes_a_positive_area():
     items = shots([{"title": "Latency", "kind": "compare", "labels": ["A", "B"], "values": [0, 0]}])
     plan, _ = compose(items, "explainer")
-    assert layouts(plan[0]) == ("zero",)
+    assert presentations(plan[0]) == ("zero",)
     with pytest.raises(ValueError, match="Only 1 distinct"):
         compose(items, "explainer", 3)
 
@@ -104,7 +110,7 @@ def test_round_trip_paired_in_all_takes():
     for plan in plans:
         assert plan[1].composition == plan[2].composition
         assert plan[2].visual["reverse"] is True
-    assert len({layouts(p)[1] for p in plans}) == 3
+    assert len({presentations(p)[1] for p in plans}) == 3
     items[1].composition = {"layout": "track"}
     items[2].composition = {"layout": "relay"}
     with pytest.raises(ValueError, match="return"):
@@ -311,7 +317,7 @@ def test_only_auto_can_fall_back_and_retry_same_content(tmp_path, monkeypatch, p
     attempts = []
 
     def fake_render(sid, *args, **kwargs):
-        attempts.append(job.sections[0].composition["layout"])
+        attempts.append(name_of(job.sections[0].composition))
         if len(attempts) == 1:
             job.render_errors[sid] = "Unreadable label in a slot"
             return False
@@ -325,11 +331,11 @@ def test_only_auto_can_fall_back_and_retry_same_content(tmp_path, monkeypatch, p
     monkeypatch.setattr(job, "debug_and_fix_code", fake_render)
     monkeypatch.setattr(job, "_render_take", render)
     assert job.GENERATE_VIDEO() == (not pinned)
-    assert attempts == (["bars"] if pinned else ["bars", "columns"])
+    assert attempts == (["bars"] if pinned else ["clocks", "bars"])
     assert job.sections[0].visual["values"] == [16, 8]
     if not pinned:
-        assert job.shot_checks["section_1"]["rejected_layouts"][0]["layout"] == "bars"
-        assert read(job.output_dir / "selected_storyboard.json")["sections"][0]["composition"]["layout"] == "columns"
+        assert job.shot_checks["section_1"]["rejected_layouts"][0]["technique"] == "clocks"
+        assert read(job.output_dir / "selected_storyboard.json")["sections"][0]["composition"]["layout"] == "bars"
 
 
 def test_failed_take_cannot_publish_partial_selection(tmp_path, monkeypatch):

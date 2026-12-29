@@ -110,10 +110,11 @@ class GraphShots:
         if self.layout_name == "relay":
             return self.relay(events, icons, reverse)
         slots = diagram_slots(list(icons), events, self.layout_name, reverse)
+        parcel = any(e.get("payload") == "parcel" for e in events)
         items, boxes, obstacles = {}, {}, []
         for i, (label, kind) in enumerate(icons.items()):
             x, y, size, ty, width = slots[label]
-            icon = self.device(kind)
+            icon = self.device(kind, moving_parcel=parcel)
             icon.scale(size / max(icon.height, icon.width)).move_to([x, y, 0])
             name = self.label(label, 30, width, bold=True, height=0.63, lines=2).move_to([x, ty, 0])
             self.reserve(f"object {i + 1}", icon, pad=0.04)
@@ -215,7 +216,7 @@ class GraphShots:
             for side, names in ((-direction, event["from"]), (direction, event["to"])):
                 group, ports = VGroup(), []
                 for j, label in enumerate(names):
-                    icon = self.device(icons[label])
+                    icon = self.device(icons[label], moving_parcel=event["payload"] == "parcel")
                     if len(names) == 1:
                         icon.scale(3.15 / max(icon.width, icon.height)).move_to(side * 4.55 + UP * 0.04)
                         name = self.label(label, 30, 4.12, bold=True, height=0.87, lines=2).move_to(

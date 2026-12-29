@@ -2,6 +2,18 @@
 
 用一句话或一份 JSON 分镜生成讲解动画、数据对比和产品演示。讲原理时跟随对象，比较数据时共用零点和尺度，宣传片把镜头给到产品动作。默认保留天蓝色背景 `#e0f2fe`。
 
+## 直接给一句话
+
+安装完成后，在仓库根目录执行下面这条命令。
+
+```sh
+sh src/run_glm_fusion.sh "加载耗时，首次访问 480 ms，再次访问 320 ms，命中缓存 82 ms。示例数据。"
+```
+
+配置了 `GLM_API_KEY` 时，程序调用[已配置的模型](#接入文本模型)生成结构化分镜，高清模式还会发送抽样帧复核。没配密钥时，程序用本地规则识别内容。需要完全离线时可显式使用 `--local`。
+
+第一次运行自动选动作。原样再跑，程序优先换一种讲法。上面的耗时可以让三只秒表同时起跑，也可以抽出共同部分比较差值，或用同一只仪表逐项读数。包裹配送可以跟拍货车，也可以逐站展示交接。打开命令给出的 `index.html` 就能对照已成功生成的版本。
+
 ## 先在本地预览
 
 安装 Python 3.12、FFmpeg 和 ffprobe，以及 Manim 需要的 Cairo、Pango 等系统依赖。中文字体可用苹方或 Noto Sans CJK SC。在仓库根目录执行以下命令。
@@ -24,16 +36,20 @@ sh src/run_glm_fusion.sh --preview --local "展示反馈闭环：采集 → 评�
 
 ## 同一份内容，逐镜选画面
 
-默认生成一版。程序先根据内容、标签长度、对象数量和前后镜头选构图，再用实际字体测量位置。相邻镜头尽量变换构图，往返操作保持设备位置一致。自动选中的单镜放不下时，会在兼容的构图里重试。原始数字和单位保持不变。
+模型可以用 `intent` 提示这一镜要观众注意什么。即使模型没写，程序也会按内容、对象、单位和事件顺序筛选动作，再用实际字体测量布局。比如耗时可以用秒表，容量不会套用计时动画。[15 镜示例](examples/techniques.json)没有指定任何动画手法。
+
+- 每次生成一版。首版保存在主题目录，后续版本放在 `variations/auto-2/`、`auto-3/` 等目录。相同动作换个位置只计一次。可选动作最多的那一镜轮完后，下一次回到首版。有些内容只有一种合适的动作。
+- 预览后紧接着导出同一份分镜的高清版，程序沿用预览实际采用的动作。失败和 `--plan-only` 都不会推进 `last_cut.json` 中的轮换记录。单镜未通过画面检查时，程序会优先尝试没用过的兼容动作。
+- 想固定推荐版可用 `--seed 0`，也可以保存选中的分镜。需要一次比较多版时，运行下面的命令。
 
 ```sh
-sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/compositions.json
+sh src/run_glm_fusion.sh --preview --variations 3 --storyboard examples/techniques.json
 sh src/run_glm_fusion.sh --preview --variations 3 --local "对比加载耗时，首次 480 ms，再次 320 ms，缓存命中 82 ms。示例数据。"
 sh src/run_glm_fusion.sh --preview --variations 3 --local "包裹从仓库经配送车送到门店。"
 ```
 
 1. 打开命令末尾的 `index.preview.html`，保留同目录下的各版文件。切换镜头，一起播放，拖动进度，或查看定格。
-2. 逐镜点“选用”。往返镜头会一起切换。同一构图只显示一次，展开“全部整片”可看其他组合。
+2. 逐镜点“选用”。往返操作、自动关联的训练与推理镜头会一起切换。同一画面只显示一次，展开“全部整片”可看其他组合。
 3. 点“导出所选分镜”，用 `sh src/run_glm_fusion.sh --storyboard 选中的文件.json` 渲染高清。此步在本地运行，无需模型。
 
 `--variations N` 只规划一次内容，再生成 N 个不同的整片组合。多版只使用结构化分镜，已核验的相同镜头可复用。两镜各有三种独立构图时，可以生成九版。全零读数只有一种画法，手动锁定和往返联动也会减少组合数。请求超过可用数量时会提示实际数量。`--plan-only` 可先查看各版计划，`--seed 1` 可以只换一个可复现的组合。
@@ -73,7 +89,7 @@ sh src/run_glm_fusion.sh --preview --variations 3 --local "包裹从仓库经配
 ]
 ```
 
-可省略 `composition` 交给程序选择，也可以用 `emphasis` 提示 `overview` 全貌、`sequence` 顺序、`detail` 细节或 `result` 结果。要锁定构图，填入 `"composition":{"layout":"flow","reveal":"progressive"}`。`flow` 和 `weave` 支持 `progressive` 逐步出现或 `together` 同时出现。各类型可用构图见[英文表格](README.md#write-a-storyboard)。
+保存的分镜用 `composition.technique` 锁定动作，或用 `composition.layout` 锁定原有构图，两者互斥。默认可省略 `composition` 交给程序选择，也可以用 `emphasis` 提示 `overview` 全貌、`sequence` 顺序、`detail` 细节或 `result` 结果。要锁定构图，填入 `"composition":{"layout":"flow","reveal":"progressive"}`。`flow` 和 `weave` 支持 `progressive` 逐步出现或 `together` 同时出现。各类型可用构图见[英文表格](README.md#write-a-storyboard)。
 
 ## 接入文本模型
 
@@ -84,9 +100,9 @@ sh src/run_glm_fusion.sh --preview --directed-only --knowledge_point "示例数�
 sh src/run_glm_fusion.sh --preview --variations 3 --knowledge_point "网关把请求同时发给搜索和数据库，再把结果汇总到服务器。"
 ```
 
-`--directed-only` 让模型只描述对象、动作和关系。程序负责排版、绘图和动作。单版模型模式去掉此选项后可生成自定义 Python，请在可信隔离环境中运行。高清模式默认向配置的服务发送抽样帧进行视觉复核，纯文本模型可加 `--no_feedback`。多版的视觉复核只记录建议，保持各版内容一致。
+`--directed-only` 让模型只描述对象、动作和关系。程序负责排版、绘图和动作。单版模型模式去掉此选项后可生成自定义 Python，请在可信隔离环境中运行。高清模式默认向配置的服务发送抽样帧进行视觉复核，纯文本模型可加 `--no_feedback`。自动轮换和多版的视觉复核只记录建议，保持各版内容一致。
 
-本地结果在 `src/CASES/FUSION_LOCAL/`，模型结果在 `src/CASES/FUSION_GLM/`。单版的 `composition.json` 和多版的 `variations/` 下的 `choices.json` 记录候选构图和选择依据。查看 `rendered_storyboard.json` 和 `review.json` 了解实际采用的分镜及检查结果，预览文件名带 `.preview`。自动检查能发现常见的文字重叠、裁切和仅有细线的画面，仍需人工核对事实、动作含义和短暂遮挡。
+本地结果在 `src/CASES/FUSION_LOCAL/`，模型结果在 `src/CASES/FUSION_GLM/`。`composition.json` 记录动作、构图和选择依据。自动轮换的对比页和 `choices.json` 在主题目录下，一次生成多版的对比页在 `variations/` 下。查看 `rendered_storyboard.json` 和 `review.json` 了解实际采用的分镜及检查结果，预览文件名带 `.preview`。自动检查能发现常见的文字重叠、裁切和仅有细线的画面，仍需人工核对事实、动作含义和短暂遮挡。
 
 ---
 

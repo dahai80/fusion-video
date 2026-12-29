@@ -4,11 +4,13 @@ from decimal import Decimal
 from itertools import pairwise
 
 from fvtools.composition import GOALS
+from fvtools.motion import model_intent
 from fvtools.events import normalize_scene, path_spans, payload_for, scene_from_brief
 from fvtools.storyboard import (
     COMPARE,
     CYCLE,
     LABEL_LIMITS,
+    METRIC,
     NUMBER,
     SHARE,
     TREND,
@@ -69,6 +71,8 @@ def _chart(brief, zh):
                 r"\b(?:day|week|month|year|quarter|step|round|phase|run)\s+\d+$", prefix, re.IGNORECASE
             )
             last = re.split(r"[。，,、:：；;\s]|从|到|至|为|由|和|与|对比|比较|展示", prefix)[-1]
+            if not rows and (match := METRIC.search(last)) and match.end() < len(last):
+                last = last[match.end():]
             label = period[0] if period else last.strip()
         value = Decimal(token[0].replace(",", "").replace("−", "-"))
         if kind == "share" and value == 100 and re.search(r"合计|总计|总共|共计|\btotal\b", label, re.IGNORECASE):
@@ -414,6 +418,14 @@ def plan_from_objects(brief, beats, style):
         # generated prose introduces an unsupported number or causal claim.
         cue = visual.get("detail", title)
         sections.append({"id": f"section_{i}", "title": title, "visual": visual, "lecture_lines": [cue]})
+        # When a model splits a single grounded event into several prose beats,
+        # keep only a shared intention. Never align conflicting cues by position.
+        if len(beats) == count or (count == 1 and beats):
+            intent = model_intent(beats[i - 1])
+            if count == 1 and any(model_intent(beat) != intent for beat in beats):
+                intent = None
+            if intent:
+                sections[-1]["intent"] = intent
         if len(beats) == count:
             hint = beats[i - 1].get("composition")
             if isinstance(hint, dict) and hint.get("emphasis") in tuple(GOALS):
