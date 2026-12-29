@@ -68,3 +68,6 @@ src/assets/icon/
 
 # local-only Claude Code guidance (not published)
 CLAUDE.md
+
+# local worker secrets
+.worker.env
