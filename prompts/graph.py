@@ -201,7 +201,7 @@ class GraphShots:
         stage_slots = self._slots.copy()
         for index, event in enumerate(events):
             if index:
-                self.play(*[FadeOut(obj) for obj in self.mobjects if obj is not self.title], run_time=0.32)
+                self.play(*[FadeOut(obj) for obj in self.mobjects if obj is not self.title and obj not in self._rail_objects], run_time=0.32)
             self._slots = stage_slots.copy()
             if "focus" in event:
                 name = event["focus"]

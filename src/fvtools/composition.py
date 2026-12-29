@@ -209,7 +209,11 @@ def _arrangements(blocks, count, rotate=False):
                     if similar:
                         cost += 140 * len(indices)
                     for score, path in options:
-                        paths.append((score + weight - cost - 300 * len(indices) * used, (*path, name)))
+                        # Prefer a fresh action over A-B-A when both fit the brief.
+                        # Linked comparisons are already grouped into a single block.
+                        echo = len(path) >= 2 and FAMILY.get(path[-2], path[-2]) == family
+                        total = score + weight - cost - 300 * len(indices) * used
+                        paths.append((total - (24 if echo else 0), (*path, name)))
                 following[name] = sorted(paths, key=lambda pair: -pair[0])[:count]
             states = following
         options = sorted((pair for paths in states.values() for pair in paths), key=lambda pair: -pair[0])

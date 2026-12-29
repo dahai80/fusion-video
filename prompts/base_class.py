@@ -3,7 +3,7 @@ base_class = r'''
 class TeachingScene(Scene):
     promo = False
 
-    def setup_layout(self, title_text, lecture_lines, show_title=True):
+    def setup_layout(self, title_text, lecture_lines, show_title=True, rail=False, summary=()):
         self.bg, self.ink, self.muted = "#e0f2fe", "#0f172a", "#334155"
         self.accent, self.soft, self.paper = "#075fbc", "#b5d4ea", "#f9fcff"
         self._slots = []
@@ -18,7 +18,29 @@ class TeachingScene(Scene):
                               "Microsoft YaHei", "Hiragino Sans GB", "WenQuanYi Zen Hei", "SimHei"))
         self.title = self.label(title_text, 52, 12.4, bold=True, height=1.22, lines=2)
         self.title.move_to([-6.22, 2.85, 0], aligned_edge=LEFT)
-        if show_title:
+        self._rail_objects = []
+        if rail:
+            # Expand the camera, not the animation coordinates: paths and reserved
+            # artwork bounds remain identical for every motion technique.
+            self.camera.frame_width = 20
+            self.camera.frame_height = 11.25
+            self.camera.frame_center = np.array([-2.6, -0.5, 0])
+            self.title = self.label(title_text, 46, 4.85, bold=True, height=2.5, lines=4)
+            self._rail_objects.append(self.title)
+            for index, sentence in enumerate(summary):
+                color = self.muted if index else self.accent
+                self._rail_objects.append(self.label(sentence, 33, 4.85, color, height=2.95, lines=5))
+            rail_group = VGroup(*self._rail_objects).arrange(DOWN, aligned_edge=LEFT, buff=0.5)
+            rail_group.move_to([-12, -0.5, 0], aligned_edge=LEFT)
+            # Moving scenery exits through the old left edge of the stage.
+            # Mask its overscan so it cannot travel through the reading column.
+            mask = Rectangle(width=5.5, height=11.25, stroke_width=0,
+                             fill_color=self.bg, fill_opacity=1).move_to([-9.85, -0.5, 0])
+            mask.set_z_index(1000)
+            rail_group.set_z_index(1001)
+            self._rail_objects.insert(0, mask)
+            self.add(*self._rail_objects)
+        elif show_title:
             self.reserve("title", self.title)
             self.add(self.title)
         # Retain indexable narration for older custom subclasses without drawing a second transcript.
@@ -98,7 +120,10 @@ class TeachingScene(Scene):
                     continue
                 box = self.bounds(obj)
                 text = getattr(obj, "text", type(obj).__name__)
-                if box[0] < -6.95 or box[2] > 6.95 or box[1] < -3.72 or box[3] > 3.72:
+                if obj in self._rail_objects:
+                    if box[0] < -12.6 or box[2] > -7 or box[1] < -6.125 or box[3] > 5.125:
+                        raise ValueError(f"Clipped summary: {text!r}")
+                elif box[0] < -6.95 or box[2] > 6.95 or box[1] < -3.72 or box[3] > 3.72:
                     raise ValueError(f"Clipped text: {text!r}")
                 for other, prev in labels:
                     if self.intersects(box, prev, -0.025):
@@ -110,7 +135,7 @@ class TeachingScene(Scene):
         # Exclude glyph paths from the subject, including glyph paths inside a group.
         fills, panels = [], []
         def visit(item):
-            if isinstance(item, (Text, MathTex, Tex)):
+            if item in self._rail_objects or isinstance(item, (Text, MathTex, Tex)):
                 return
             if isinstance(item, ImageMobject):
                 self._illustrated = self._illustrated or item.width*item.height >= 1.5

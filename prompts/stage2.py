@@ -75,7 +75,7 @@ what the viewer should notice. Omit if unsure. The renderer directs the action.
 Keep the title specific and readable (up to 14 CJK characters or 7 words), labels up to
 7 CJK characters or 3 words. Write 1-3 short spoken lines per scene. Each line gets
 a matching action describing the object, what changes, and where the eye lands.
-Speech is narration only. No slide bullets, no hex colors, no camera moves while reading.
+For explainers, lead lecture_lines with one or two complementary short sentences (96 English characters or 48 Chinese characters total) for the left margin. Explain what changes, without repeating the title, labels or a previous takeaway. Remaining speech is narration only. No slide bullets, no hex colors, no camera moves while reading.
 Use the brief's language, including labels. Do not copy the example content.
 Use exactly one concise spoken sentence per action. Avoid meta commentary, redundant
 paraphrases and technical assumptions. Words for a subject, action and result suffice.

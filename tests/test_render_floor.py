@@ -271,3 +271,21 @@ def test_actual_choreography(tmp_path, technique, visual):
         assert change(427, 17, 37) > 2
         assert change(427, 37, 48) < 1
         assert change(674, 37, 48) > 2
+
+
+def test_summary_stays_visible_while_artwork_moves(tmp_path):
+    visual = {"kind": "compare", "labels": ["A", "B", "C"], "values": [0, 50, 100], "unit": "ms"}
+    section = Section("section_1", "Elapsed time", ["The first clock stops immediately."], [],
+                      visual, {"technique": "clocks"})
+    movie = render(tmp_path, directed_code(section, "explainer"))
+    cap = cv2.VideoCapture(str(movie))
+    try:
+        ok, first = cap.read()
+        assert ok and first[220:360, :225].std() > 15
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            assert cv2.absdiff(first[:, :225], frame[:, :225]).mean() < 2
+    finally:
+        cap.release()

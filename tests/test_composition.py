@@ -355,3 +355,11 @@ def test_failed_take_cannot_publish_partial_selection(tmp_path, monkeypatch):
     assert len(calls) == 2
     assert job.output_dir == root
     assert not list(root.rglob("*.html"))
+
+
+def test_avoid_returning_to_the_same_action_after_one_cut():
+    from fvtools.composition import _arrangements
+
+    blocks = [([0], [("journey", 10)]), ([1], [("track", 10)]),
+              ([2], [("journey", 115), ("relay", 94)])]
+    assert _arrangements(blocks, 1) == [("journey", "track", "relay")]

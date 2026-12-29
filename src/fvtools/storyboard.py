@@ -345,6 +345,35 @@ def _align_device_route(visual, brief):
         visual.update(labels=[phone, pc], reverse=True)
 
 
+def copy_key(text):
+    return re.sub(r"[\s,，。.!！?？:：;；、→]+", "", text.casefold())
+
+
+def summary_lines(title, visual, lines, seen=()):
+    # Select whole sentences only: truncating a qualification can reverse a claim.
+    labels = visual.get("labels", [])
+    occupied = {copy_key(item) for item in [title, *labels, "".join(labels), visual.get("detail", "")]}
+    chosen = []
+    occupied.update(seen)
+    budget = 96
+    for line in lines:
+        for sentence in re.split(r"(?<=[。！？])|(?<=[.!?])\s+", line.strip()):
+            text = " ".join(sentence.split())
+            key = copy_key(text)
+            if not key or key in occupied:
+                continue
+            cost = sum(2 if ord(c) > 255 else 1 for c in text)
+            if cost <= min(68, budget):
+                chosen.append(text)
+                occupied.add(key)
+                budget -= cost
+                if len(chosen) == 2:
+                    break
+        if len(chosen) == 2:
+            break
+    return chosen
+
+
 def directed_code(section, style):
     from prompts import base_class
 
@@ -402,6 +431,12 @@ def directed_code(section, style):
             title = head
         if visual.get("illustrative") and not re.search(r"示例|演示|example|illustrati", title, re.IGNORECASE):
             title += "（示例）" if re.search(r"[\u4e00-\u9fff]", title) else " (example)"
+    summary = []
+    if style == "explainer" and kind != "focus":
+        summary = summary_lines(title, visual, section.lecture_lines, getattr(section, "prior_copy", ()))
+    # Preserve full-size artwork for title-only clips, but keep a continuous
+    # reading column across a narrated sequence even on a duplicate-only beat.
+    rail = bool(summary or getattr(section, "prior_copy", ())) and kind != "focus" and style == "explainer"
     return f"""{shots}
 {base_class}
 
@@ -411,7 +446,7 @@ class {name}({mixin}DirectedShots, TeachingScene):
     reveal = {spec.get("reveal", "together")!r}
 
     def construct(self):
-        self.setup_layout({title!r}, [], show_title={kind != "focus"})
+        self.setup_layout({title!r}, [], show_title={kind != "focus"}, rail={rail}, summary={summary!r})
         self.{method}({", ".join(params)})
 """
 

@@ -186,7 +186,7 @@ class MotionShots:
                         run_time=0.88,
                     )
                 else:
-                    self.remove(*(obj for obj in self.mobjects if obj is not self.title))
+                    self.remove(*(obj for obj in self.mobjects if obj is not self.title and obj not in self._rail_objects))
                     item = cast([name], ORIGIN)
                     self.add(item)
                     self.play(item[0][0].animate(rate_func=there_and_back).scale(1.13), run_time=0.93)
@@ -198,7 +198,7 @@ class MotionShots:
                 source = target
                 side = -side
             else:
-                self.remove(*(obj for obj in self.mobjects if obj is not self.title))
+                self.remove(*(obj for obj in self.mobjects if obj is not self.title and obj not in self._rail_objects))
                 source = cast(event["from"], side)
                 self.add(source)
             target = cast(event["to"], -side)

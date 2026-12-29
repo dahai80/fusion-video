@@ -10,7 +10,7 @@ import tempfile
 import sys
 import subprocess
 from typing import List, Dict, Any, Optional, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed, ThreadPoolExecutor
 
@@ -29,7 +29,7 @@ from fvtools.presentations import (
     retry_order,
 )
 from fvtools.planner import outline_document, plan_from_objects, read_json
-from fvtools.storyboard import apply_copy_edit, check_brief, check_outline, check_storyboard, directed_code, local_document
+from fvtools.storyboard import apply_copy_edit, check_brief, check_outline, check_storyboard, directed_code, local_document, copy_key, summary_lines
 from prompts.stage4 import get_feedback_revise_labels
 from fvtools.review import review, inspect_motion
 from utils import *
@@ -51,6 +51,7 @@ class Section:
     visual: Optional[dict] = None
     composition: Optional[dict] = None
     intent: Optional[str] = None
+    prior_copy: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -335,6 +336,7 @@ class TeachingVideoAgent:
                          self.learning_topic if not self.cfg.storyboard_path else None,
                          offline=self.directed_only, style=self.style)
         self.sections = []
+        seen = []
         for section_data in document["sections"]:
             section = Section(
                 id=section_data["id"],
@@ -344,7 +346,11 @@ class TeachingVideoAgent:
                 visual=section_data.get("visual"),
                 composition=section_data.get("composition"),
                 intent=model_intent(section_data),
+                prior_copy=seen.copy(),
             )
+            if self.style == "explainer" and section.visual and section.visual.get("kind") != "focus":
+                lines = summary_lines(section.title, section.visual, section.lecture_lines, seen)
+                seen.extend(map(copy_key, lines))
             self.sections.append(section)
 
         print(f"== Storyboard processed, {len(self.sections)} sections generated")
