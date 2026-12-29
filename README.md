@@ -587,3 +587,21 @@ If you find our work useful, please cite:
 
 If you like our project, please give us a star ⭐ on [GitHub](https://github.com/showlab/Code2Video) for the latest update!
 [![Star History Chart](https://api.star-history.com/svg?repos=showlab/Code2Video&type=Date)](https://star-history.com/#showlab/Code2Video&Date)
+
+## Sandboxed worker container
+
+The site job queue accepts anonymous submissions, so the worker plane runs
+in a container on deployments that face the internet — the container is the
+blast-radius boundary for a malicious queued job:
+
+```bash
+cp docker/worker/worker.env.example docker/worker/worker.env  # set FUSION_VIDEO_KEY
+docker build -f docker/worker/Dockerfile -t fusion-video-worker .
+docker compose -f docker/worker/docker-compose.yml up -d
+```
+
+Only three things are mounted: the site sqlite ledger, the fusion-media
+clone (git credentials stay on the host clone), and the job workspace.
+Runs as non-root `worker`; prompts/frame egress defaults to the local
+gateway. Python deps install from the Aliyun PyPI mirror; on networks
+where that is unreachable, pass `--build-arg https_proxy=...`.

@@ -1,0 +1,41 @@
+# fusion-video studio worker — sandboxed runtime.
+#
+# The container is the blast-radius boundary for the anonymous job queue:
+# only the site ledger, the fusion-media clone, and the job workspace are
+# visible inside. Host paths beyond the mounts are unreachable.
+#
+#   docker compose -f docker/worker/docker-compose.yml up -d
+#
+# Required env (docker/worker/worker.env, gitignored):
+#   FUSION_VIDEO_KEY   — gateway API key for the pipeline
+# Optional:
+#   FUSION_VIDEO_BASE_URL — defaults to host.docker.internal:11432 (local
+#   gateway). On a VPS where the gateway runs on the host, keep this; if the
+#   gateway is another container, join it to the same docker network and
+#   point at the service name instead.
+services:
+    worker:
+        build:
+            context: ../../
+            dockerfile: docker/worker/Dockerfile
+        image: fusion-video-worker
+        restart: unless-stopped
+        env_file:
+            - worker.env
+        environment:
+            FUSION_SITE_DB: /data/site/bench.db
+            FUSION_MEDIA_DIR: /data/media
+            FUSION_VIDEO_WORKDIR: /home/worker/.fusion-video-jobs
+        volumes:
+            # Site sqlite ledger (read/write: job pickup + status flips).
+            - ../../../fusion-site/data:/data/site
+            # fusion-media clone (deliver() commits and pushes from here).
+            # Git credentials must exist inside this clone on the host.
+            - ../../../fusion-media:/data/media
+            # Job workspace (films, engine logs).
+            - worker-jobs:/home/worker/.fusion-video-jobs
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
+
+volumes:
+    worker-jobs:

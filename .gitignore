@@ -71,3 +71,4 @@ CLAUDE.md
 
 # local worker secrets
 .worker.env
+docker/worker/worker.env
