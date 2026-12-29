@@ -57,4 +57,9 @@ def brief_rules(brief, count=None):
         rules.append("Use Simplified Chinese throughout, including all titles and labels.")
     if re.search(r"示例|演示数据|假设数据|举例|illustrative|example (?:data|values)", brief, re.IGNORECASE):
         rules.append("Identify example data as illustrative in the title of its chart.")
+    rules.append(
+        "Every label for stage, scene, route, cycle or layers must appear verbatim in the brief text "
+        "(case-insensitive substring). If the brief is a short question or phrase, reuse its content "
+        "words as labels and draw finer details inside design.art instead of inventing new labels."
+    )
     return " ".join(rules)

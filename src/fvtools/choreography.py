@@ -154,12 +154,18 @@ def _move(raw, layers, keys, *, nested=False):
             if any("part" not in move for move in changes) or len(set(ids)) != len(ids):
                 raise ValueError("Simultaneous part changes must name disjoint layers")
             result[key] = changes
-        elif key == "vertices" and isinstance(value, list) and 3 <= len(value) <= 20:
+        elif key in ("vertices", "polygon") and isinstance(value, list) and 3 <= len(value) <= 20:
+            # Models often say "polygon" for the vertex-morph channel.
             result[key] = [_point(p) for p in value]
         elif key == "turn":
             result[key] = _number(value, -1440, 1440)
         elif key == "scale":
-            result[key] = _number(value, 0.05, 5)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0:
+                # Models write scale 0 to mean "hidden"; the supported
+                # channel for that is opacity.
+                result["opacity"] = 0
+            else:
+                result[key] = _number(value, 0.05, 5)
         elif key == "opacity":
             result[key] = _number(value, 0, 1)
         elif key == "effect" and isinstance(value, str) and ALIASES.get(value, value) in EFFECTS:
@@ -345,6 +351,27 @@ def recover_art(source, names):
     return art
 
 
+def fallback_design(source, names):
+    """Rescue a design that draws art but omits the beats array. Weak models
+    repeatedly produce art-only designs; synthesizing one static-ish beat
+    beats discarding the whole drawing."""
+    if not isinstance(source, dict):
+        raise ValueError("Expected a design object")
+    beats = source.get("beats")
+    if isinstance(beats, list) and beats:
+        raise ValueError("Design already has beats")
+    art = source.get("art")
+    if not isinstance(art, dict) or not art:
+        raise ValueError("Nothing to animate")
+    keys = list(art.keys())
+    if len(names) == 1 and len(keys) == 1 and keys[0] not in names:
+        source = dict(source, art={names[0]: art[keys[0]]})
+        keys = [names[0]]
+    if any(key not in names and key.casefold() not in {n.casefold() for n in names} for key in keys):
+        raise ValueError("Art keys do not match the stage subjects")
+    return dict(source, beats=[{key: "pulse" for key in keys}])
+
+
 def repair_format(source, names):
     """Tolerate common model spellings. Strict validation still runs afterwards."""
     if isinstance(source, list):
@@ -424,11 +451,16 @@ def install(visual, item, allowed, *, required=False, strict=False):
             if strict:
                 raise
             try:
-                proposal = normalize(repair_format(design, subjects(visual)), visual, allowed)
+                proposal = normalize(fallback_design(design, subjects(visual)), visual, allowed)
                 if proposal not in results:
                     results.append(proposal)
             except ValueError:
-                continue
+                try:
+                    proposal = normalize(repair_format(design, subjects(visual)), visual, allowed)
+                    if proposal not in results:
+                        results.append(proposal)
+                except ValueError:
+                    continue
     if required and not results:
         raise ValueError("A stage needs an animation for the supplied objects")
     visual.pop("design", None)

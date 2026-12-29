@@ -257,8 +257,11 @@ def _validate(doc, expected, brief, offline, style):
             if kind != "route" and len(set(labels)) != len(labels):
                 raise ValueError(f"{section['id']}: {kind} needs distinct labels")
             if kind == "stage":
-                if brief and any(name.casefold() not in brief.casefold() for name in labels):
-                    raise ValueError("Use stage subjects from the brief")
+                # No brief-substring check here: stage labels are the drawn
+                # subject's own part names (root, canopy, trunk...), which a
+                # short topic sentence never contains. Requiring substrings
+                # made every non-trivial topic fail all retries. Structured
+                # kinds (route, scene) still pin labels to the brief.
                 if any(len(name) > 32 for name in labels):
                     raise ValueError("Use short stage names (32 characters or fewer)")
             elif kind in CHARTS:

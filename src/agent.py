@@ -332,6 +332,14 @@ class TeachingVideoAgent:
                     break
 
                 except ValueError as exc:
+                    # Persist rejected responses so validation failures are
+                    # diagnosable after the run instead of burning retries blind.
+                    try:
+                        (self.output_dir / f"storyboard-rejected-{attempt}.json").write_text(
+                            content, encoding="utf-8"
+                        )
+                    except OSError:
+                        pass
                     prompt2 += f"\nYour previous JSON was rejected: {exc}. Return a complete corrected JSON object."
                     print(f"⚠️ Invalid storyboard on attempt {attempt}: {exc}")
                     if attempt == self.max_regenerate_tries:
