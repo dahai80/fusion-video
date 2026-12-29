@@ -30,6 +30,53 @@ UPLOADS_DIR="$(dirname "$SITE_DB")/uploads"
 
 log() { echo "[worker $(date +%H:%M:%S)] $*" >&2; }
 
+# Remote production-db mode (2026-12-30): FUSION_SITE_DB_SSH="host:/path/db"
+# turns every sqlite3 call into an ssh+sudo invocation, so a second worker
+# instance on the Mac can consume the PRODUCTION queue while the render
+# engines stay local — the VPS cannot host manim/cinetic (issue #284 note).
+# Material uploads are fetched over ssh and deleted remotely on terminal
+# state; delivered films are rsynced into the production media cache so
+# playback answers from disk instead of a slow GitHub fetch.
+DB_SSH_HOST=""
+DB_REMOTE_PATH=""
+DB_MEDIA_CACHE=""
+if [ -n "${FUSION_SITE_DB_SSH:-}" ]; then
+    DB_SSH_HOST="${FUSION_SITE_DB_SSH%%:*}"
+    DB_REMOTE_PATH="${FUSION_SITE_DB_SSH#*:}"
+    DB_MEDIA_CACHE="${FUSION_MEDIA_CACHE_REMOTE:-$(dirname "$DB_REMOTE_PATH")/media-cache}"
+    log "remote db mode: $DB_SSH_HOST:$DB_REMOTE_PATH"
+fi
+
+sqlite3() { # shadows the binary; call sites pass "<db> <sql>", so the SQL is
+            # the LAST argument. Remote mode sends it on stdin so embedded
+            # quotes never cross an extra shell layer.
+    if [ -n "$DB_SSH_HOST" ]; then
+        ssh -o BatchMode=yes "$DB_SSH_HOST" "sudo -n sqlite3 $(printf '%q' "$DB_REMOTE_PATH")" <<<"${*: -1}"
+    else
+        command sqlite3 "$SITE_DB" "${*: -1}"
+    fi
+}
+
+remote_uploads_dir() { # remote mode: uploads sit next to the production db
+    printf '%s' "$(dirname "$DB_REMOTE_PATH")/uploads"
+}
+
+fetch_material() { # fetch_material <relPath> <destDir> — binary-safe over ssh stdout
+    local rel="$1" dest="$2" src
+    if [ -n "$DB_SSH_HOST" ]; then
+        src="$(remote_uploads_dir)/$rel"
+        ssh -o BatchMode=yes "$DB_SSH_HOST" "sudo -n cat $(printf '%q' "$src")" > "$dest/$(basename "$rel")"
+    else
+        cp "$UPLOADS_DIR/$rel" "$dest/"
+    fi
+}
+
+delete_remote_material() { # delete_remote_material <relPath>
+    local rel="$1"
+    [ -n "$DB_SSH_HOST" ] || return 0
+    ssh -o BatchMode=yes "$DB_SSH_HOST" "sudo -n rm -f $(printf '%q' "$(remote_uploads_dir)/$rel")"
+}
+
 # Job ids are server-generated vj_<hex>; refuse anything else before it
 # reaches a SQL statement or a path under WORKROOT.
 valid_id() { case "$1" in ''|*[!A-Za-z0-9_-]*) return 1;; *) return 0;; esac; }
@@ -79,9 +126,13 @@ stage_materials() { # stage_materials <jobId> <payloadJson> — copies site uplo
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
         src="$UPLOADS_DIR/$rel"
-        if [ -f "$src" ]; then
-            cp "$src" "$dir/"
-            copied=$((copied + 1))
+        if [ -n "$DB_SSH_HOST" ] || [ -f "$src" ]; then
+            if fetch_material "$rel" "$dir" 2>/dev/null && [ -s "$dir/$(basename "$rel")" ]; then
+                copied=$((copied + 1))
+            else
+                log "material missing on disk: $rel"
+                rm -f "$dir/$(basename "$rel")"
+            fi
         else
             log "material missing on disk: $rel"
         fi
@@ -98,7 +149,11 @@ cleanup_materials() { # cleanup_materials <jobId> <payloadJson> — hard require
     rm -rf "$WORKROOT/$id/materials"
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
-        rm -f "$UPLOADS_DIR/$rel"
+        if [ -n "$DB_SSH_HOST" ]; then
+            delete_remote_material "$rel"
+        else
+            rm -f "$UPLOADS_DIR/$rel"
+        fi
     done <<<"$(materials_list "$payload")"
     log "materials for $id deleted (job copy + site uploads)"
 }
@@ -207,6 +262,13 @@ deliver() { # deliver <jobId> <studio> <filmPath>
     # delivery commit on top instead of failing the whole job.
     git -C "$MEDIA_DIR" pull --rebase -q origin main || true
     git -C "$MEDIA_DIR" push -q origin main
+    # Remote (production) mode: seed the production media cache so playback
+    # answers from disk instead of a slow CN-to-GitHub fetch.
+    if [ -n "$DB_SSH_HOST" ]; then
+        ssh -o BatchMode=yes "$DB_SSH_HOST" "sudo -n mkdir -p $(printf '%q' "$DB_MEDIA_CACHE/deliveries/$studio")" || true
+        rsync -az --rsync-path="sudo rsync" -e "ssh -o BatchMode=yes" \
+            "$film" "$DB_SSH_HOST:$DB_MEDIA_CACHE/$dest" || log "cache seed failed for $id (GitHub fallback still serves it)"
+    fi
     sqlite3 "$SITE_DB" "update video_jobs set artifact_path='$dest', status='delivered', error='', updated_at=datetime('now') where id='$id';"
     log "delivered $id -> $dest"
 }
