@@ -190,6 +190,12 @@ through its public `/api/video/media/showcase/...` channel.
 
 Run modes: `scripts/local-worker.sh` (poll loop) or `--once` (drain and exit).
 
+A second instance can consume the PRODUCTION queue from the Mac while the
+render engines stay local (the VPS cannot host manim/cinetic):
+`FUSION_SITE_DB_SSH=host:/path/bench.db` routes every ledger query through
+ssh+sudo, fetches/deletes material uploads over ssh, and rsyncs delivered
+films into the production media cache so playback answers from disk.
+
 ## Changes vs upstream
 
 - The Fusion entry point supports an OpenAI-compatible provider, optional vision feedback and optional assets. Compact plans can use the [visual library](prompts/shots.py) without a code-generation call. Custom scenes retain the Planner, Coder and Critic path.
